@@ -1,0 +1,55 @@
+{
+  "name": "magpie-routing-map",
+  "version": "0.2.0-preview.4",
+  "description": "A read-only routing map for Magpie Web with page-plugin support. Tested on Magpie Web v0.1.6199.",
+  "license": "MIT",
+  "main": "service/index.mjs",
+  "keywords": ["magpie-page"],
+  "files": [
+    "LICENSES/Magpie-MIT.txt",
+    "NOTICE.md",
+    "examples/demo.json",
+    "examples/coding.png",
+    "examples/overview.png",
+    "examples/cursor.png",
+    "INSTALL.md",
+    "generator/build_demo.py",
+    "generator/collect_routing_map.py",
+    "generator/labels.zh-CN.json",
+    "generator/render_routing_map.py",
+    "generator/routing_map_details.py",
+    "generator/routing_provider_status.py",
+    "generator/store_routing_snapshot.py",
+    "service/index.mjs",
+    "service/validate-snapshot.cjs",
+    "page/index.html",
+    "page/demo-data.js",
+    "page/details.css",
+    "page/details.js",
+    "page/routing-map.css",
+    "page/routing-map.js",
+    "page/magpie-ui.css",
+    "page/messages.js",
+    "page/live-snapshot.js",
+    "page/snapshot.js",
+    "page/theme.js"
+  ],
+  "scripts": {
+    "build": "python3 -B generator/build_demo.py",
+    "test": "PYTHONPATH=generator python3 -B -m unittest discover -s tests",
+    "prepack": "python3 -B generator/build_demo.py --check"
+  },
+  "magpie": {
+    "name": "Routing Map",
+    "summary": {
+      "en": "See how Magpie is configured. Follow each gateway key through routing groups to its candidate models and providers.",
+      "zh": "一张图看懂 Magpie 当前的配置。点选网关 Key，查看它关联的路由组、候选模型和供应商。"
+    },
+    "page": {
+      "title": "Routing Map",
+      "titles": { "zh": "路由连线图" },
+      "file": "page/index.html",
+      "service": { "port": 18765, "option": "routingMapPort" }
+    }
+  }
+}
