@@ -3,6 +3,10 @@
   "version": "0.2.0-preview.4",
   "description": "A read-only routing map for Magpie Web with page-plugin support. Tested on Magpie Web v0.1.6199.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ren2019/magpie-routing-map.git"
+  },
   "main": "service/index.mjs",
   "keywords": ["magpie-page"],
   "files": [
