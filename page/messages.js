@@ -32,8 +32,8 @@ const routingMessages = {
     '路由线路图已安装。请在服务端设置有效的网关地址和专用管理 Key，无需重装。',
   ],
   collectorUnavailable: [
-    'Could not collect a snapshot. Check the gateway connection, Python environment, and write permissions for the snapshot directory.',
-    '无法采集快照。请检查网关连接、Python 环境和快照目录的写入权限。',
+    'Could not collect a snapshot. Check the gateway, Python, the data directory (0700) and admin.key (0600).',
+    '无法采集快照。请检查网关、Python、数据目录（0700）和 admin.key（0600）。',
   ],
   collectorSetupGuide: ['Server setup instructions', '服务端配置说明'],
   collectorSetupKey: [
@@ -41,14 +41,14 @@ const routingMessages = {
     '在 Magpie 的「网关」设置中创建或选用专用 Key，并开启本机管理权限。',
   ],
   collectorSetupEnvironment: [
-    'Set these variables in the Magpie Web service environment. For Docker, set them in the container environment.',
-    '在 Magpie Web 服务的启动环境中设置以下变量。使用 Docker 时，在容器环境中设置。',
+    'Set the gateway URL in Magpie Web’s environment. Remove the old admin key variable and store the key in the private data directory.',
+    '在 Magpie Web 启动环境中设置网关地址，移除旧管理 Key 变量。将密钥保存在私有数据目录。',
   ],
   collectorSetupGatewayValue: [
     'The address that Magpie Web uses to reach the gateway. Use HTTPS unless the address is loopback.',
     'Magpie Web 访问网关的地址。除本机回环地址外，请使用 HTTPS。',
   ],
-  collectorSetupKeyValue: ['The dedicated admin key. Keep it on the server only.', '专用管理 Key。只在服务端设置。'],
+  collectorSetupKeyValue: ['Use mode 0600 in $XDG_DATA_HOME/magpie/routing-map/ (0700). The data root defaults to ~/.local/share.', '文件权限 0600。放在 $XDG_DATA_HOME/magpie/routing-map/ 下，目录权限 0700。未设置时使用 ~/.local/share 作为数据根目录。'],
   collectorSetupRefresh: [
     'If needed, restart Magpie Web to apply the variables. After restarting, reopen Routing Map from the sidebar, then choose Refresh.',
     '如需重启 Magpie Web 以应用环境变量，重启后从侧栏重新打开「路由线路图」，再点击「刷新」。',

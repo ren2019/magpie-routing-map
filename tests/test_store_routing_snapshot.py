@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest import TestCase, skipUnless
 
-from test_collect_routing_map import ADMIN, KEY_ENV, ROOT, TOKEN, USAGE, empty_gateway, gateway
+from test_collect_routing_map import ADMIN, KEY_ENV, ROOT, TOKEN, USAGE, empty_gateway, gateway, write_key
 
 
 GATEWAY_ENV = "MAGPIE_ROUTING_MAP_GATEWAY_URL"
@@ -19,13 +20,12 @@ COMMAND = [sys.executable, "-B", SCRIPT]
 RUNTIME = shutil.which("node") or shutil.which("bun")
 
 
-def store_env(origin, token):
+def store_env(origin):
     env = os.environ.copy()
-    for name, value in ((GATEWAY_ENV, origin), (KEY_ENV, token)):
-        if value is None:
-            env.pop(name, None)
-        else:
-            env[name] = value
+    env[KEY_ENV] = "obsolete-value"
+    env.pop(GATEWAY_ENV, None)
+    if origin:
+        env[GATEWAY_ENV] = origin
     return env
 
 
@@ -47,9 +47,12 @@ class StoreRoutingSnapshotTest(TestCase):
         self.data = self.root / "share" / "magpie" / "routing-map"
         self.file = self.data / "routing-snapshot.json"
 
-    def store(self, action, origin=None, token=TOKEN, data=None, period=None):
+    def store(self, action, origin=None, data=None, period=None, proof_key=None):
+        env = store_env(origin)
+        if proof_key:
+            env["ROUTING_MAP_PROOF_KEY_HASH"] = sha256(proof_key.encode()).hexdigest()
         args = [RUNTIME] if action == "refresh" else [period] if action == "range" else []
-        return subprocess.run([*COMMAND, action, str(data or self.data), *args], env=store_env(origin, token),
+        return subprocess.run([*COMMAND, action, str(data or self.data), *args], env=env,
                               capture_output=True, timeout=10)
 
     def outcome(self, result, status, output=b""):
@@ -60,11 +63,12 @@ class StoreRoutingSnapshotTest(TestCase):
         return result.stdout
 
     def test_refresh_projects_private_envelope_and_clear_is_idempotent(self):
-        self.outcome(self.store("read", token=None), 5)
-        self.outcome(self.store("clear", token=None), 0)
+        self.outcome(self.store("read"), 5)
+        self.outcome(self.store("clear"), 0)
         self.outcome(self.store("refresh"), 2)
         self.assertFalse(self.data.exists())
 
+        write_key(self.data)
         raw_secret = "raw-gateway-key-marker"
         provider_marker = "masked-provider-token-marker"
         responses = topology(f"Team {TOKEN}")
@@ -91,15 +95,15 @@ class StoreRoutingSnapshotTest(TestCase):
             self.assertNotIn(marker.encode(), data)
         self.assertTrue(all(method == "GET" for method, _, _ in requests))
         self.assertEqual(self.file.read_bytes(), data)
-        for directory in (self.data, self.data.parent, self.data.parent.parent):
-            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.data.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(self.file.stat().st_mode), 0o600)
-        self.outcome(self.store("read", token=None), 0, output=data)
-        self.outcome(self.store("clear", token=None), 0)
-        self.outcome(self.store("clear", token=None), 0)
-        self.outcome(self.store("read", token=None), 5)
+        self.outcome(self.store("read"), 0, output=data)
+        self.outcome(self.store("clear"), 0)
+        self.outcome(self.store("clear"), 0)
+        self.outcome(self.store("read"), 5)
 
     def test_custom_range_is_read_only_and_requires_the_requested_period(self):
+        write_key(self.data)
         responses = topology("Current")
         period = "2026-11-13..2026-11-13"
         usage_path = USAGE + period
@@ -130,7 +134,45 @@ class StoreRoutingSnapshotTest(TestCase):
                 self.outcome(self.store("range", origin, period=invalid), 7)
             self.assertEqual(requests, [])
 
+    def test_admin_key_must_be_private_and_independent_of_the_page_credential(self):
+        with gateway(empty_gateway()) as (origin, requests):
+            def denied(code):
+                self.outcome(self.store("refresh", origin), code)
+                self.outcome(self.store("range", origin, period="2026-11-01..2026-11-02"), code)
+                self.assertEqual(requests, [])
+                self.assertFalse(self.file.exists())
+
+            denied(2)  # Never fall back to the inherited legacy variable.
+            key = write_key(self.data)
+            self.outcome(self.store("refresh", origin, proof_key=TOKEN), 2)
+            self.assertEqual(requests, [])
+            key.chmod(0o640)
+            denied(4)
+            key.chmod(0o600)
+            self.data.chmod(0o755)
+            denied(4)
+            self.data.chmod(0o700)
+            other = key.rename(self.root / "other")
+            key.symlink_to(other)
+            denied(4)
+            key.unlink()
+            os.link(other, key)
+            denied(4)
+            key.unlink()
+            os.mkfifo(key, 0o600)
+            denied(4)
+            key.unlink()
+            for bad in ("", "a\nb", "x" * 4097):
+                write_key(self.data, bad)
+                denied(2)
+                key.unlink()
+            write_key(self.data)
+            self.outcome(self.store("refresh", origin), 0, output=None)
+            self.outcome(self.store("clear"), 0)
+            self.assertEqual(key.read_text(), TOKEN + "\n")
+
     def test_collection_errors_preserve_the_saved_snapshot(self):
+        write_key(self.data)
         responses = topology("Previous")
         with gateway(responses) as (origin, _):
             previous = self.outcome(self.store("refresh", origin), 0, output=None)
@@ -147,7 +189,8 @@ class StoreRoutingSnapshotTest(TestCase):
                 with gateway(responses) as (origin, _):
                     self.outcome(self.store("refresh", origin), status)
                 self.outcome(self.store("read"), 0, previous)
-        self.outcome(self.store("refresh", token=None), 2)
+        (self.data / "admin.key").unlink()
+        self.outcome(self.store("refresh", origin), 2)
         self.outcome(self.store("read"), 0, previous)
 
     def test_rejects_nonprivate_paths_and_invalid_files(self):
@@ -168,6 +211,7 @@ class StoreRoutingSnapshotTest(TestCase):
         self.outcome(self.store("read"), 4)
         self.outcome(self.store("clear"), 4)
         self.data.chmod(0o700)
+        write_key(self.data)
         self.file.symlink_to(outside)
         self.outcome(self.store("read"), 4)
         self.outcome(self.store("clear"), 4)
@@ -207,12 +251,13 @@ def stop_before_replace(fd):
 os.fsync = stop_before_replace
 runpy.run_path(script, run_name='__main__')
 """
+        write_key(self.data)
         with gateway(topology("Previous")) as (origin, _):
             previous = self.outcome(self.store("refresh", origin), 0, output=None)
         with gateway(topology("Replacement")) as (origin, _):
             marker = self.root / "ready-to-replace"
             with subprocess.Popen([sys.executable, "-B", "-c", hook, str(marker), SCRIPT, "refresh", str(self.data), RUNTIME],
-                                  env=store_env(origin, TOKEN), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                                  env=store_env(origin), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
                 try:
                     deadline = monotonic() + 10
                     while not marker.exists() and child.poll() is None and monotonic() < deadline:

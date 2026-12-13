@@ -4,13 +4,15 @@
 
 ## 安装插件
 
+**1.0.0 起需要迁移密钥。** 从 0.x 升级前，按[配置本机快照](#配置本机快照)准备密钥文件并移除旧环境变量。手动采集也使用同一文件。保留网关地址、原数据卷、插件选项及 `schemaVersion: 1` 快照。没有有效密钥文件时仍能打开已有快照和示例，刷新与自定义日期查询会失败。
+
 ### 首次安装
 
 1. 登录 Magpie Web 管理后台，打开 **插件 → 发现**，搜索 `magpie-routing-map`。如果先显示其他 npm 包，等「正在 GitHub 上查找」结束。
 2. 核对包名、作者 `ren2019` 和[项目仓库](https://github.com/ren2019/magpie-routing-map)，点一次 **安装**。「未审核」表示该条目尚未通过社区审核。
 3. 显示「正在下载 Bun」或「正在安装」时，等按钮结束。到 **插件 → 已安装** 查看 Routing Map 的实际版本，再从侧栏打开 **路由线路图**，按[快照说明](#让用户看到自己的配置)核对数据。
 
-该条目的 **安装** 按钮会安装 npm 的正式版（`latest`）。卡片可能仍显示预览版。已有旧版请看[升级或切换来源](#升级或切换来源)。指定版本时，在包名后加完整版本号，例如 `magpie-routing-map@0.2.0`。预览版发布到 `next`，试用时从 [GitHub Releases](https://github.com/ren2019/magpie-routing-map/releases) 选定预览版的完整版本号。
+该条目的 **安装** 按钮会安装 npm 的正式版（`latest`）。卡片可能仍显示预览版。已有旧版请看[升级或切换来源](#升级或切换来源)。指定版本时，在包名后加完整版本号，例如 `magpie-routing-map@1.0.0`。预览版发布到 `next`，试用时从 [GitHub Releases](https://github.com/ren2019/magpie-routing-map/releases) 选定预览版的完整版本号。
 
 若「发现」提示无法连接 GitHub，先点 **重试**。仍搜不到正确条目时，确认尚未登记后，可在目标环境从公共 npm 安装。
 
@@ -70,7 +72,7 @@ docker exec "$container" magpie plugin list --json | jq 'if type == "array" then
    确认旧登记已消失，再添加目标版本。
 
    ```sh
-   magpie plugin add magpie-routing-map@0.2.0
+   magpie plugin add magpie-routing-map@1.0.0
    magpie plugin list --json | jq 'if type == "array" then map(.spec) else {plugins:[.plugins[]?.spec],loaded:[.loaded[]?.spec]} end'
    ```
 
@@ -110,18 +112,40 @@ docker exec "$container" magpie plugin list --json | jq 'if type == "array" then
 
 ### 配置本机快照
 
-1. 如需新建 Key，取得授权后在 Magpie 的 **网关** 页面创建专用网关 Key。在高级选项中允许它从网关本机管理 Magpie，或运行 `magpie gateway-key admin <id> local`。
-2. 在启动 Magpie Web 的环境中设置下表变量。使用 Docker 时，在容器环境中设置变量。要跨容器重建保留快照，将数据目录挂载到持久卷。
-3. 通过本机回环地址或 HTTPS 打开 Magpie Web。登录管理后台，从侧栏打开 **路由线路图**。首次初始化会写入插件选项，可能短暂重载同一宿主的其他插件。共享实例请提前安排好时机。
+**管理 Key 的权限。** Magpie 的管理 Key 可以增删供应商、账号和网关 Key。采集器只发 GET 请求。请在「网关」中创建或选用专用 Key，在高级选项中仅允许本机管理，或运行 `magpie gateway-key admin <id> local`。不要复用 Web 登录密钥或插件的 `routingMapSecret`。同一系统账户下的其他进程仍可能读到文件。
 
-| 环境变量 | 值 |
-| --- | --- |
-| `MAGPIE_ROUTING_MAP_GATEWAY_URL` | 网关地址，例如 `http://127.0.0.1:3425`。HTTP 仅用于回环地址，其他地址使用可信证书的 HTTPS。 |
-| `MAGPIE_ROUTING_MAP_ADMIN_KEY` | 上一步创建的专用网关管理 Key，仅供采集器使用。 |
+1. 在 Magpie Web 启动环境设置 `MAGPIE_ROUTING_MAP_GATEWAY_URL`，例如 `http://127.0.0.1:3425`。HTTP 仅用于回环地址，其他地址使用可信证书的 HTTPS。Docker 部署请在容器内以运行 Web 的账户操作，并保留数据卷。
+2. 在该账户的 `$XDG_DATA_HOME/magpie/routing-map/` 目录创建 `admin.key`。未设置 `XDG_DATA_HOME` 时使用 `~/.local/share` 作为数据根目录。目录权限为 `0700`，文件权限为 `0600`，两者都须归运行账户所有。备份整个目录会包含管理 Key，分享时只导出检查过的快照。只写一行密钥。不要使用链接。以下命令从终端隐藏输入，文件已存在时会停止，避免覆盖。
+
+   ```sh
+   python3 -c '
+   import getpass, os, pathlib, stat, warnings
+   warnings.simplefilter("error", getpass.GetPassWarning)
+   os.umask(0o077)
+   root = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")
+   folder = root / "magpie/routing-map"
+   if not folder.is_absolute():
+       raise SystemExit("XDG_DATA_HOME must be absolute")
+   folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+   info = folder.lstat()
+   if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+       raise SystemExit("Check directory ownership and mode 0700")
+   key = getpass.getpass("Magpie admin key: ")
+   if not key or len(key) > 4095 or not all(33 <= ord(c) <= 126 for c in key):
+       raise SystemExit("Invalid key")
+   with (folder / "admin.key").open("x") as out:
+       print(key, file=out)
+   '
+   ```
+
+3. 从启动配置、容器环境和相关环境文件中移除 `MAGPIE_ROUTING_MAP_ADMIN_KEY`。旧值可能已被宿主启动的插件或代理继承，建议换新 Key 并在验证后撤销旧 Key。先备份旧包和配置，再在维护窗口升级并重启 Web。Docker 需按更新后的配置重建容器，保留原卷。只更新密钥文件时，下次采集会重新读取。
+4. 登录管理后台，确认侧栏只有一个入口，打开旧快照并核对采集时间。刷新，检查时间更新和内容，再重开页面。删除快照不会删除密钥文件。卸载时如不再使用，请撤销专用 Key 并移除该文件。
+
+如需回退，恢复备份的旧包及其插件选项。0.x 无法使用密钥文件，可先用旧快照查看。旧版在线采集依赖旧环境变量，恢复它会重新引入凭据继承风险。
 
 **权限范围。** 完整图供该实例的管理后台使用。只持有普通或只读网关 Key、登录个人页均不能打开完整图。每个实例使用各自的插件配置和数据目录，网关地址与专用管理 Key 必须指向该实例。不要跨实例复制选项或共享快照卷。若改接另一网关，先隔离原有快照。网关管理 Key 始终留在服务端。
 
-0.2.0 首次打开时自动生成随机凭据，保存在 Magpie 的插件选项 `routingMapSecret` 中。升级无需删除旧快照或旧环境变量，插件已停用 `MAGPIE_ROUTING_MAP_ACCESS_KEY`。Magpie Web 代理本机页面服务，默认监听 `127.0.0.1:18765`。读取、刷新和删除时，页面通过已登录的管理后台取用插件凭据，每次只提交一次性签名。旧链接和已使用的签名都不能单独打开快照。
+首次打开时自动生成随机凭据，保存在 Magpie 的插件选项 `routingMapSecret` 中。升级保留原有快照，插件已停用 `MAGPIE_ROUTING_MAP_ACCESS_KEY`。Magpie Web 代理本机页面服务，默认监听 `127.0.0.1:18765`。读取、刷新和删除时，页面通过已登录的管理后台取用插件凭据，每次只提交一次性签名。旧链接和已使用的签名都不能单独打开快照。
 
 **凭据保护。** 退出后台后，页面无法再次取用凭据，下一次检查登录状态时会隐藏本机图。之前有意复制的完整插件凭据仍能生成新签名，直到更换。保护插件配置、原始列表和备份。如果泄露，请在获准的维护窗口备份配置、停止宿主，仅移除该插件的 `routingMapSecret` 选项，保留其他设置。重启后从管理后台重新打开以生成新凭据，核对读取与刷新。
 
@@ -129,7 +153,7 @@ docker exec "$container" magpie plugin list --json | jq 'if type == "array" then
 
 ### 手动导入快照
 
-使用同样的本机管理权限，通过进程环境提供 `MAGPIE_ROUTING_MAP_ADMIN_KEY`。在解压后的 `package` 目录运行以下命令，将示例地址和端口改成采集器实际访问的网关地址。请把输出放在用户的私有目录，避免覆盖已有快照。
+按[配置本机快照](#配置本机快照)为运行命令的账户准备 `admin.key`。在解压后的 `package` 目录运行以下命令，将示例地址和端口改成采集器实际访问的网关地址。请把输出放在用户的私有目录，避免覆盖已有快照。
 
 ```sh
 snapshot_dir=$(mktemp -d) || exit 1
@@ -156,10 +180,10 @@ python3 generator/collect_routing_map.py --gateway-url http://127.0.0.1:3425 > "
 | 页面提示 | 下一步 |
 | --- | --- |
 | 请重新登录 Magpie Web 并打开路由线路图。 | 使用管理后台会话重新打开。仍失败时检查插件选项是否可读写、凭据是否损坏。 |
-| 提示在服务端配置网关地址和专用管理 Key。 | 按[服务端配置说明](#配置本机快照)设置两个环境变量，使 Web 服务加载后，从侧栏重新打开 **路由线路图**，再点 **刷新**。 |
-| 无法采集快照。 | 在 Magpie Web 的运行环境中检查网关连接、Python 3.10 或更新版本，以及快照目录的写权限。排除故障后点 **刷新**。 |
+| 提示在服务端配置网关地址和专用管理 Key。 | 按[服务端配置说明](#配置本机快照)设置网关地址和密钥文件，使 Web 服务加载后，从侧栏重新打开 **路由线路图**，再点 **刷新**。 |
+| 无法采集快照。 | 在 Magpie Web 的运行环境中检查网关连接、Python 3.10 或更新版本，以及数据目录（0700）和密钥文件（0600）的权限。排除故障后点 **刷新**。 |
 | 连线图加载失败或刷新失败，请重试或检查插件服务。 | 点 **刷新**。仍失败时检查路由图插件服务是否已加载。 |
-| Magpie 拒绝了采集器使用的凭据。 | 核对网关地址、`MAGPIE_ROUTING_MAP_ADMIN_KEY` 和本机管理权限。 |
+| Magpie 拒绝了采集器使用的凭据。 | 核对网关地址、`admin.key` 和本机管理权限。 |
 | 当前没有可显示的路由图。 | 首次在已登录的管理后台打开插件。没有本机快照时会自动采集一次。选择 **刷新**、**更多 → 打开快照** 或 **查看示例**。 |
 | 此配置中没有可显示的 Key、路由组、供应商或模型。 | 网关已连接。检查目标实例的路由配置。 |
 | 此连线图已超过 24 小时。 | 重新采集或打开较新的文件。 |

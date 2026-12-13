@@ -1,6 +1,6 @@
 {
   "name": "magpie-routing-map",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "A read-only routing map for Magpie Web with page-plugin support. Tested on Magpie Web v0.1.6199.",
   "license": "MIT",
   "repository": {
@@ -20,6 +20,7 @@
     "generator/build_demo.py",
     "generator/collect_routing_map.py",
     "generator/labels.zh-CN.json",
+    "generator/private_storage.py",
     "generator/render_routing_map.py",
     "generator/routing_map_details.py",
     "generator/routing_provider_status.py",

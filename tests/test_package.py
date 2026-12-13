@@ -30,6 +30,7 @@ class DistributionPackageTest(TestCase):
                 "private/routing-snapshot.json",
                 "private/.routing-snapshot.tmp",
                 "generator/.env",
+                "admin.key",
                 ".env",
             ):
                 path = source / name

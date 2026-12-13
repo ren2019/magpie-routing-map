@@ -1,10 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { snapshotAccess } from './authorization.mjs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
 
-const root = resolve(import.meta.dir, '..');
+const root = resolve(import.meta.dirname, '..');
 const page = join(root, 'page');
 const worker = join(root, 'generator', 'store_routing_snapshot.py');
 const service = manifest.magpie.page.service;
@@ -40,17 +40,18 @@ function apiError(status, error) {
   return Response.json({ error }, { status, headers: apiHeaders });
 }
 
-async function runWorker(operation, period) {
+async function runWorker(operation, period, proofKeyHash) {
   if (!isAbsolute(dataHome)) return failures.get(4);
   const environment = [
     'PATH', 'HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'LANG', 'LC_ALL',
     'SSL_CERT_FILE', 'SSL_CERT_DIR', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE', 'UV_PYTHON_INSTALL_DIR',
   ];
   if (operation === 'refresh' || operation === 'range') {
-    environment.push('MAGPIE_ROUTING_MAP_GATEWAY_URL', 'MAGPIE_ROUTING_MAP_ADMIN_KEY');
+    environment.push('MAGPIE_ROUTING_MAP_GATEWAY_URL');
   }
   const env = Object.fromEntries(environment
     .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
+  if (proofKeyHash) env.ROUTING_MAP_PROOF_KEY_HASH = proofKeyHash;
   const args = ['python3', '-B', worker, operation, dataDir];
   if (operation === 'refresh') args.push(process.execPath);
   if (operation === 'range') args.push(period);
@@ -67,8 +68,8 @@ async function runWorker(operation, period) {
   }
 }
 
-function workerRequest(operation, period) {
-  return runWorker(operation, period).catch(() => failures.get(4));
+function workerRequest(operation, period, proofKeyHash) {
+  return runWorker(operation, period, proofKeyHash).catch(() => failures.get(4));
 }
 
 function workerResponse([status, result]) {
@@ -104,6 +105,8 @@ async function servePage() {
 
 function handler(port, key) {
   const access = snapshotAccess(key);
+  // The worker can reject a reused key without receiving the page credential.
+  const proofKeyHash = typeof key === 'string' ? createHash('sha256').update(key).digest('hex') : null;
   let refresh;
   let range;
   return async request => {
@@ -137,14 +140,14 @@ function handler(port, key) {
         return apiError(401, 'accessDenied');
       }
       if (operation === 'refresh') {
-        refresh ??= workerRequest(operation).finally(() => { refresh = undefined; });
+        refresh ??= workerRequest(operation, undefined, proofKeyHash).finally(() => { refresh = undefined; });
         return workerResponse(await refresh);
       }
       if (operation === 'range') {
         if (range && range.period !== pickedPeriod) return apiError(409, 'snapshotBusy');
         range ??= {
           period: pickedPeriod,
-          result: workerRequest(operation, pickedPeriod).finally(() => { range = undefined; }),
+          result: workerRequest(operation, pickedPeriod, proofKeyHash).finally(() => { range = undefined; }),
         };
         return workerResponse(await range.result);
       }

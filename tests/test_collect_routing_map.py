@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest import TestCase
 
@@ -52,11 +53,22 @@ def gateway(responses):
 
 def run(*arguments, token=TOKEN, env=None):
     environment = os.environ.copy()
-    environment.pop(KEY_ENV, None)
-    if token is not None:
-        environment[KEY_ENV] = token
-    environment.update(env or {})
-    return subprocess.run([*COMMAND, *arguments], text=True, capture_output=True, timeout=10, env=environment)
+    with TemporaryDirectory() as home:
+        environment.update(env or {})
+        environment["XDG_DATA_HOME"] = home
+        environment[KEY_ENV] = "obsolete-value"
+        if token is not None:
+            write_key(Path(home) / "magpie" / "routing-map", token)
+        return subprocess.run([*COMMAND, *arguments], text=True, capture_output=True, timeout=10, env=environment)
+
+
+def write_key(directory, token=TOKEN):
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = directory / "admin.key"
+    with path.open("x") as stream:
+        path.chmod(0o600)
+        stream.write(token + "\n")
+    return path
 
 
 def empty_gateway(admin_key=True):

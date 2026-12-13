@@ -11,12 +11,14 @@ from http.client import HTTPException
 import ipaddress
 import json
 import os
+from pathlib import Path
 import re
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from build_demo import demo_snapshot
+from private_storage import admin_key, private_directory
 from routing_map_details import display_name, group_references, project_snapshot
 from routing_provider_status import timestamp
 
@@ -25,7 +27,6 @@ ADMIN = "/v1/magpie/admin/"
 QUOTAS = "/v1/magpie/quotas?kept=1&holds=0"
 USAGE = "/v1/magpie/usage?period="
 PERIODS = ("today", "7d", "30d")
-KEY_ENV = "MAGPIE_ROUTING_MAP_ADMIN_KEY"
 TIMEOUT = 5
 MAX_RESPONSE = 32 * 1024 * 1024
 EXIT_CODES = {"ok": 0, "empty": 0, "unconfigured": 2, "unauthorized": 3, "unavailable": 4}
@@ -366,7 +367,7 @@ def collect(origin, key, requested_periods=PERIODS):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--gateway-url", help=f"Magpie gateway origin; read the admin key from {KEY_ENV}")
+    source.add_argument("--gateway-url", help="Magpie gateway origin. Reads admin.key from the private routing-map data directory.")
     source.add_argument("--demo", action="store_true", help="Collect the bundled example without network access")
     args = parser.parse_args()
     if args.demo:
@@ -375,7 +376,13 @@ def main():
                           periods={period: "available" if period in snapshot["usage"] else "not-collected"
                                    for period in PERIODS}, group_usage="available")
     else:
-        result = collect(gateway_origin(args.gateway_url), os.environ.get(KEY_ENV))
+        data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+        try:
+            with private_directory(data / "magpie" / "routing-map") as directory:
+                key = admin_key(directory)
+        except (OSError, ValueError):
+            key = None
+        result = collect(gateway_origin(args.gateway_url), key)
     print(json.dumps(result, sort_keys=True, indent=2))
     return EXIT_CODES[result["status"]]
 

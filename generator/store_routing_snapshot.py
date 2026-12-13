@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from hashlib import sha256
 from datetime import date
 from errno import EACCES, EAGAIN
 import fcntl
@@ -6,14 +6,13 @@ import json
 import os
 import re
 from pathlib import Path
-import stat
 import subprocess
 import sys
 
-from collect_routing_map import EXIT_CODES, KEY_ENV, collect, gateway_origin, valid_admin_key
+from collect_routing_map import EXIT_CODES, collect, gateway_origin
+from private_storage import PACKAGE_ROOT, admin_key, private_directory, private_file
 
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_ENV = "MAGPIE_ROUTING_MAP_GATEWAY_URL"
 SNAPSHOT = "routing-snapshot.json"
 PENDING = ".routing-snapshot.pending"
@@ -22,39 +21,6 @@ MAX_SNAPSHOT = 32 * 1024 * 1024
 UNCONFIGURED, UNAVAILABLE, MISSING, BUSY = 2, 4, 5, 6
 INVALID_RANGE, UNSUPPORTED_RANGE = 7, 8
 RANGE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.\.[0-9]{4}-[0-9]{2}-[0-9]{2}")
-NO_FOLLOW = os.O_NOFOLLOW | os.O_NONBLOCK
-
-
-def private_mode(info, expected):
-    return info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == expected
-
-
-@contextmanager
-def private_directory(path, create):
-    if (not path.is_absolute() or path.is_relative_to(PACKAGE_ROOT)
-            or path.resolve().is_relative_to(PACKAGE_ROOT)):
-        raise ValueError
-    if create:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | NO_FOLLOW)
-    try:
-        if not private_mode(os.fstat(directory), 0o700):
-            raise ValueError
-        yield directory
-    finally:
-        os.close(directory)
-
-
-def private_file(directory, name, flags=os.O_RDONLY, mode="rb"):
-    fd = os.open(name, flags | NO_FOLLOW, 0o600, dir_fd=directory)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or not private_mode(info, 0o600) or info.st_nlink > 1:
-            raise ValueError
-        return os.fdopen(fd, mode)
-    except BaseException:
-        os.close(fd)
-        raise
 
 
 def check_file(directory, name):
@@ -112,7 +78,7 @@ def change_snapshot(directory, action, origin, key, runtime):
         data = json.dumps(result, allow_nan=False, separators=(",", ":")).encode() + b"\n"
         if len(data) > MAX_SNAPSHOT:
             raise ValueError
-        env = {name: value for name, value in os.environ.items() if name not in (KEY_ENV, GATEWAY_ENV)}
+        env = {name: value for name, value in os.environ.items() if name in ("HOME", "PATH", "LANG", "LC_ALL")}
         subprocess.run(
             [runtime, str(PACKAGE_ROOT / "service" / "validate-snapshot.cjs")],
             input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -150,19 +116,25 @@ def range_snapshot(origin, key, period):
 
 def run(action, path, arg):
     origin, key = None, None
-    if action in ("refresh", "range"):
+    collecting = action in ("refresh", "range")
+    if collecting:
         origin = gateway_origin(os.environ.get(GATEWAY_ENV))
-        key = os.environ.get(KEY_ENV)
-        if not origin or not valid_admin_key(key):
+        if not origin:
             return UNCONFIGURED, None
-    if action == "range":
-        return range_snapshot(origin, key, arg)
     try:
-        with private_directory(path, create=action == "refresh") as directory:
+        with private_directory(path) as directory:
+            if collecting:
+                key = admin_key(directory)
+                if not key or sha256(key.encode()).hexdigest() == os.environ.get("ROUTING_MAP_PROOF_KEY_HASH"):
+                    return UNCONFIGURED, None
+                if action == "range":
+                    return range_snapshot(origin, key, arg)
             if action == "read":
                 return 0, read_snapshot(directory)
             return change_snapshot(directory, action, origin, key, arg)
     except FileNotFoundError:
+        if collecting:
+            return UNCONFIGURED, None
         if action == "read":
             return MISSING, None
         if action == "clear":
