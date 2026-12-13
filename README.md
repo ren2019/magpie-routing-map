@@ -13,17 +13,19 @@ Magpie 用久了，接入的应用越来越多，路由也改过不少次。**�
 复制给能操作 Magpie 主机的编程助手。
 
 ```text
-请按 INSTALL.md 安装 Magpie 路由连线图，让我看到自己的配置。
-https://github.com/ren2019/magpie-routing-map
-magpie plugin add github:ren2019/magpie-routing-map
+请按下面的说明，在我常用的 Magpie Web 安装或升级路由连线图，保留旧快照。
+https://github.com/ren2019/magpie-routing-map/blob/main/INSTALL.md
+停服或新增权限前先问我。完成后刷新并重开，核对采集时间和我熟悉的一把 Key。
 ```
 
-装好后，从 Magpie Web 侧栏打开 **路由连线图**。
+装好后，从 Magpie Web 侧栏打开 **路由连线图**。如需指定实例，只提供去掉登录参数的 Web 地址。密钥留在本机。
+
+自己安装请看[首次安装、升级和故障恢复](INSTALL.md#安装插件)。已在目标环境确认没有旧版时，可运行 `magpie plugin add magpie-routing-map`。
 
 <details>
 <summary>本地安装与卸载</summary>
 
-在运行 Magpie Web 的环境中操作。使用 Docker 时，请在容器内执行命令，并确保解压目录在容器重建后仍可用。
+以下命令仅用于本地安装包。在运行 Magpie Web 的环境中操作。使用 Docker 时，请在容器内执行命令，并确保解压目录在容器重建后仍可用。
 
 把 `.tgz` 安装包放进空目录，进入该目录执行以下命令。安装后请保留 `package` 目录。
 
