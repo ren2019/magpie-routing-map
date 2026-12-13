@@ -18,14 +18,14 @@ const view = {
   locale: supportedLocale(navigator.language),
   source: null,
   saved: false,
-  error: null,
-  reading: false,
+  fileFeedback: null,
+  liveFeedback: null,
   zoneOverride: null,
   invalidZone: false,
 };
 const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const sandboxedPlugin = Boolean(window.magpie) && window !== window.parent;
-let t, dateFormat, countFormat, contextFormat, axisFormat;
+let t, dateFormat, clockFormat, dateStamp, fullTimeFormat, countFormat, contextFormat, axisFormat;
 let data, keys, direct, groupRows, usedModels;
 let routingLabels, affinityLabels, billingLabels, keyStates;
 const groups = new Map();
@@ -140,7 +140,7 @@ function nodeFor(parent, kind, ref, title, badges, note, summaryTags = badges, e
   const fill = element('span', 'usage-fill');
   fill.setAttribute('aria-hidden', 'true');
   button.prepend(fill);
-  button.addEventListener('click', () => select(node));
+  button.addEventListener('click', () => selectNode(node));
   nodes.set(ref, node);
   parent.append(button);
   return node;
@@ -248,7 +248,7 @@ function makeModels() {
       nodeFor(list, 'model', ref, model.name || ref, detailTags, '', tags, model.published ? '' : 'absent');
     }
     const item = { kind: 'provider', ref: provider, title, button, card, refs, status: state, reset, badges };
-    button.addEventListener('click', () => select(item));
+    button.addEventListener('click', () => selectNode(item));
     root.append(card);
     providerCards.set(provider, item);
   }
@@ -410,7 +410,7 @@ function select(node) {
   document.querySelector('#show-related').textContent = t(selectionHidden ? 'showSelected' : 'showRelated');
   blockedColumns = new Set([...hiddenRelations].map(item => item.kind));
   if (selectionHidden) blockedColumns.add(node.kind === 'provider' ? 'model' : node.kind);
-  document.querySelector('.details').classList.toggle('has-selection', Boolean(node));
+  document.querySelector('.details').hidden = !node;
   let badges = node?.badges || [];
   if (node?.kind === 'provider') {
     const related = [...highlighted];
@@ -422,7 +422,7 @@ function select(node) {
       [t('activeKeys', keyCount)],
     ];
   }
-  document.querySelector('#detail-title').textContent = node?.title || t('overview');
+  document.querySelector('#detail-title').textContent = node?.title || '';
   document.querySelector('#detail-id').textContent = node && node.kind !== 'key' && node.title !== node.ref ? node.ref : '';
   const note = document.querySelector('#detail-note');
   note.textContent = node?.note || '';
@@ -437,10 +437,22 @@ function select(node) {
   }));
   rules.hidden = !rules.childElementCount;
   document.querySelector('#detail-extra').textContent = node?.reset || node?.extra || '';
-  byId('clear').hidden = !node;
   updateUsageDetail(node);
   locateEdges();
   document.dispatchEvent(new CustomEvent('routing-map:selection', { detail: { node, badges } }));
+}
+
+function revealNode(node) {
+  const details = document.querySelector('.details').getBoundingClientRect();
+  const box = node.button.getBoundingClientRect();
+  if (box.top < details.bottom || box.bottom > innerHeight) {
+    node.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}
+
+function selectNode(node) {
+  select(node);
+  revealNode(node);
 }
 
 function usageLabel(value) {
@@ -632,34 +644,62 @@ function localize() {
 }
 
 function renderSnapshotStatus() {
-  const { source, error, reading, invalidZone } = view;
+  const { source, fileFeedback, liveFeedback, invalidZone } = view;
   const now = Date.now();
-  const outcome = snapshotOutcome(source, now, error);
-  document.querySelector('main').dataset.snapshotState = outcome;
-  const status = byId('snapshot-status');
-  const message = reading ? t('readingFile') :
-    error ? [t(error), source && t('previousSnapshot')].filter(Boolean).join(' ') : t(outcome);
-  if (status.textContent !== message) status.textContent = message;
+  const temporary = Boolean(source && !source.saved);
+  const hasGraph = Boolean(source && hasTopology(source.snapshot));
+  const inProgress = liveFeedback?.tone === 'working' || fileFeedback?.tone === 'working';
+  const messages = [];
+  if (temporary) {
+    messages.push(source === defaultSource ? 'demo' : source.kind === 'demo' ? 'importedDemo' : 'imported');
+  }
+  const stale = source && source.kind !== 'demo' && now - Date.parse(source.captured) > SNAPSHOT_MAX_AGE;
+  if (stale) messages.push(source.saved ? 'stale' : 'staleFile');
+  if (source && !hasGraph) messages.push('empty');
+  if (fileFeedback) {
+    messages.push(fileFeedback.message);
+    if (fileFeedback.tone === 'error' && hasGraph) messages.push('previousSnapshot');
+  }
+  if (!source && !liveFeedback && !fileFeedback) messages.push('missing');
+  const updateStatus = (id, text, tone) => {
+    const status = byId(id);
+    if (status.textContent !== text) status.textContent = text;
+    status.dataset.tone = tone;
+  };
+  updateStatus('snapshot-status', messages.map(key => t(key)).join(' '), fileFeedback?.tone || (stale ? 'warning' : ''));
+  const liveMessages = liveFeedback ? [liveFeedback.message] : [];
+  if (liveFeedback?.retained && hasGraph) liveMessages.push('previousSnapshot');
+  updateStatus('live-snapshot-status', liveMessages.map(key => t(key)).join(' '), liveFeedback?.tone || '');
+
+  byId('collector-setup').hidden = !['collectorUnconfigured', 'collectorUnavailable', 'unauthorized']
+    .includes(liveFeedback?.message);
+  byId('snapshot-feedback').hidden = !messages.length && !liveFeedback;
+  byId('empty-actions').hidden = hasGraph || temporary || inProgress || !defaultSource;
+  const exit = byId('exit-local');
+  exit.hidden = !temporary;
+  exit.textContent = temporary ? t(view.saved ? 'returnLive' : 'exitPreview') : '';
+  byId('clear-live-snapshot').parentElement.hidden = !source?.saved;
+
   const collected = byId('snapshot-collected');
-  byId('snapshot-time').hidden = !source;
-  byId('restore-live-snapshot').hidden = !view.saved || Boolean(source?.saved);
-  byId('clear-live-snapshot').hidden = !source?.saved;
-  status.hidden = !source && !error && !reading && !!byId('live-snapshot-status').textContent;
+  const time = byId('snapshot-time');
+  time.hidden = !source;
+  if (!source) time.open = false;
   collected.dateTime = source?.captured || '';
-  collected.textContent = dateText(source?.captured);
-  const datedOutcome = snapshotOutcome(source, now, null);
-  byId('snapshot-freshness').textContent = source?.kind === 'demo' ? t('sample') : source &&
-    (now - Date.parse(source.captured) > SNAPSHOT_MAX_AGE ? t('aged') : t('fresh')) || '';
+  const captured = Date.parse(source?.captured);
+  const sameDay = source && dateStamp.format(captured) === dateStamp.format(now);
+  collected.textContent = source ? (sameDay ? clockFormat : dateFormat).format(captured) : '';
   const [zone, reason] = displayTimeZone();
+  const fullTime = source ? `${fullTimeFormat.format(captured)} · ${zone}` : '';
+  const fullTimeText = byId('snapshot-collected-full');
+  if (fullTimeText.textContent !== fullTime) fullTimeText.textContent = fullTime;
+  time.querySelector('summary').title = fullTime;
   byId('display-zone').textContent = `${zone} · ${t(reason)}`;
-  byId('bucket-zone').textContent = source?.bucketZone || t('zoneUnknown');
-  byId('clear-snapshot').hidden = !source && !reading && !error;
-  byId('show-demo').hidden = !defaultSource || (!reading && !error && source === defaultSource);
+  byId('bucket-zone').textContent = source?.bucketZone ? t('bucketZoneHint', source.bucketZone) : t('bucketZoneUnknown');
   const zoneError = byId('timezone-error');
   zoneError.hidden = !invalidZone;
   zoneError.textContent = invalidZone ? t('invalidZone') : '';
   byId('display-timezone').setAttribute('aria-invalid', String(invalidZone));
-  byId('snapshot-graph').hidden = datedOutcome === 'missing' || datedOutcome === 'empty';
+  byId('snapshot-graph').hidden = !hasGraph;
 }
 
 function renderSnapshot(resetFilters = false) {
@@ -670,7 +710,11 @@ function renderSnapshot(resetFilters = false) {
   const restoreButton = activeElement.classList.contains('provider-picker') ? providerCards : nodes;
   const roleLabels = keysAndLabels => Object.fromEntries(keysAndLabels.map(key => [key, t(key)]));
   t = routingTranslator(view.locale);
-  dateFormat = new Intl.DateTimeFormat(view.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: displayTimeZone()[0] });
+  const [timeZone] = displayTimeZone();
+  dateFormat = new Intl.DateTimeFormat(view.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone });
+  clockFormat = new Intl.DateTimeFormat(view.locale, { timeStyle: 'short', timeZone });
+  dateStamp = new Intl.DateTimeFormat(view.locale, { dateStyle: 'short', timeZone });
+  fullTimeFormat = new Intl.DateTimeFormat(view.locale, { dateStyle: 'medium', timeStyle: 'medium', timeZone });
   countFormat = new Intl.NumberFormat(view.locale);
   contextFormat = new Intl.NumberFormat(view.locale, { maximumFractionDigits: 1, useGrouping: false });
   axisFormat = new Intl.NumberFormat(view.locale, { notation: 'compact', maximumFractionDigits: 1 });
@@ -752,7 +796,10 @@ document.querySelector('#show-related').addEventListener('click', () => {
     if (blockedColumns.has(column.dataset.column)) resetColumnFilters(column, true);
   }
   applyFilters(focus);
-  focus?.button.focus({ preventScroll: true });
+  if (focus) {
+    focus.button.focus({ preventScroll: true });
+    revealNode(focus);
+  }
 });
 for (const control of document.querySelectorAll('.filters :is(input[type="search"], select)')) {
   control.addEventListener(control.tagName === 'INPUT' ? 'input' : 'change', () => applyFilters(focus));
@@ -770,64 +817,82 @@ for (const button of metrics) button.addEventListener('click', () => {
 for (const menu of document.querySelectorAll('.statuses')) {
   const choices = [...menu.querySelectorAll('input[value]')];
   const all = menu.querySelector('[data-all]');
-  const caption = menu.querySelector('summary');
   menu.addEventListener('change', event => {
     if (event.target === all) for (const choice of choices) choice.checked = all.checked;
     syncStatusMenu(menu);
     applyFilters(focus);
-  });
-  menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && menu.open) {
-      event.stopPropagation();
-      menu.open = false;
-      caption.focus();
-    }
-  });
-  document.addEventListener('click', event => {
-    if (!menu.contains(event.target)) menu.open = false;
   });
 }
 
 let loadRequest = 0;
 function useSource(source) {
   loadRequest++;
-  Object.assign(view, { source, reading: false, error: null });
+  view.source = source;
+  view.fileFeedback = null;
   renderSnapshot(true);
 }
 
-byId('open-snapshot').addEventListener('click', () => byId('snapshot-file').click());
+const more = byId('more-actions');
+const moreToggle = byId('more-toggle');
+const settings = byId('settings-dialog');
+
+for (const disclosure of document.querySelectorAll('.statuses, .header-disclosure')) {
+  const summary = disclosure.querySelector('summary');
+  disclosure.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && disclosure.open) {
+      event.stopPropagation();
+      disclosure.open = false;
+      summary.focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!disclosure.contains(event.target)) disclosure.open = false;
+  });
+}
+
+byId('open-settings').addEventListener('click', () => {
+  more.open = false;
+  moreToggle.focus({ preventScroll: true });
+  settings.showModal();
+});
+byId('close-settings').addEventListener('click', () => settings.close());
+
+byId('open-snapshot').addEventListener('click', () => {
+  more.open = false;
+  moreToggle.focus({ preventScroll: true });
+  byId('snapshot-file').click();
+});
 byId('snapshot-file').addEventListener('change', async event => {
   const file = event.currentTarget.files[0];
   event.currentTarget.value = '';
-  if (!file) return;
+  if (!file || view.liveFeedback?.tone === 'working') return;
 
   const request = ++loadRequest;
-  const previous = view.source;
-  view.reading = true;
+  view.fileFeedback = { message: 'readingFile', tone: 'working' };
   renderSnapshotStatus();
   try {
     const source = readSnapshotEnvelope(JSON.parse(await file.text()));
     if (request !== loadRequest) return;
-    Object.assign(view, { source, reading: false, error: null });
-    renderSnapshot(true);
+    if (!source) throw new Error('unavailable');
+    useSource(source);
   } catch (error) {
     if (request !== loadRequest) return;
-    const reason = ['unauthorized', 'unavailable'].includes(error.message) ? error.message : 'invalidSnapshot';
-    const needsRestore = view.source !== previous;
-    Object.assign(view, { source: previous, reading: false, error: reason });
-    if (needsRestore) renderSnapshot(true);
-    else renderSnapshotStatus();
+    const reason = { unauthorized: 'fileUnauthorized', unavailable: 'fileUnavailable' }[error.message];
+    view.fileFeedback = { message: reason || 'invalidSnapshot', tone: 'error' };
+    renderSnapshotStatus();
   }
 });
 
 byId('show-demo').addEventListener('click', () => {
   useSource(defaultSource);
-  byId('open-snapshot').focus({ preventScroll: true });
+  byId('exit-local').focus({ preventScroll: true });
 });
-byId('clear-snapshot').addEventListener('click', () => {
+byId('exit-local').addEventListener('click', () => {
+  if (view.saved) return;
   useSource(null);
-  byId('open-snapshot').focus({ preventScroll: true });
+  moreToggle.focus({ preventScroll: true });
 });
+
 function applyTimezone() {
   const field = byId('display-timezone');
   const zone = ianaZone(field.value);

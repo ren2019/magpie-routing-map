@@ -110,14 +110,9 @@ function readSnapshotEnvelope(envelope) {
   };
 }
 
-function snapshotOutcome(source, now, error) {
-  if (error) return 'error';
-  if (!source) return 'missing';
-  const { snapshot } = source;
-  if (!snapshot.keys.some(key => key.names.length) && !snapshot.groups.length &&
-      !Object.keys(snapshot.providers).length && !Object.keys(snapshot.models).length) return 'empty';
-  if (source.kind === 'demo') return 'demo';
-  return now - Date.parse(source.captured) > SNAPSHOT_MAX_AGE ? 'stale' : 'ready';
+function hasTopology(snapshot) {
+  return snapshot.keys.some(key => key.names.length) || snapshot.groups.length > 0 ||
+    Object.keys(snapshot.providers).length > 0 || Object.keys(snapshot.models).length > 0;
 }
 
 if (typeof module === 'object' && module.exports) {

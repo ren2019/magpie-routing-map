@@ -21,44 +21,77 @@
   <symbol id="icon-clear" viewBox="0 0 16 16"><path d="m6 12-3.3-3.3a1.4 1.4 0 0 1 0-2l4.7-4.7a1.4 1.4 0 0 1 2 0l3.9 3.9a1.4 1.4 0 0 1 0 2L9.2 12M5 4.5l6.3 6.3M6 12h8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 <main>
-  <header>
+  <header class="map-header">
     <div class="heading">
       <h1 class="mp-typography mp-typography--h1" data-text="title">Routing Map</h1>
-      <p class="muted" data-text="purpose">Configured relationships and historical usage. The lines show possible routes.</p>
+      <details class="header-disclosure" id="snapshot-time" hidden>
+        <summary class="muted"><span data-text="updated">Updated</span> <time id="snapshot-collected"></time></summary>
+        <p class="disclosure-panel" id="snapshot-collected-full"></p>
+      </details>
     </div>
     <div class="snapshot-actions">
       <button type="button" class="mp-button mp-button--outline mp-button--sm" id="refresh-live-snapshot" data-text="refreshSnapshot" hidden>Refresh</button>
-      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="restore-live-snapshot" data-text="restoreSnapshot" hidden>Saved snapshot</button>
+      <details class="header-disclosure" id="more-actions">
+        <summary class="mp-button mp-button--outline mp-button--sm" id="more-toggle" data-text="moreActions">More</summary>
+        <div class="disclosure-panel menu-actions">
+          <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="open-snapshot" data-text="openSnapshot">Open snapshot</button>
+          <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="open-settings" aria-haspopup="dialog" data-text="settings">Settings</button>
+        </div>
+      </details>
       <input type="file" id="snapshot-file" accept=".json,application/json" hidden>
-      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="open-snapshot" data-text="openSnapshot">Open snapshot</button>
-      <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="show-demo" data-text="showDemo">Show demo</button>
-      <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="clear-snapshot" data-text="clearSnapshot">Clear snapshot</button>
     </div>
   </header>
-  <section class="snapshot-summary" data-aria="snapshotInfo" aria-label="Snapshot">
-    <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="clear-live-snapshot" data-text="removeSavedSnapshot" hidden>Delete saved snapshot</button>
-    <p id="live-snapshot-status" role="status"></p>
-    <dialog id="confirm-live-clear" aria-labelledby="clear-snapshot-question">
-      <p id="clear-snapshot-question" data-text="confirmRemoveSnapshot">Delete the snapshot saved on the Magpie server?</p>
-      <div class="snapshot-actions">
-        <button type="button" class="mp-button mp-button--outline mp-button--sm" id="cancel-live-clear" data-text="cancelAction">Cancel</button>
-        <button type="button" class="mp-button mp-button--outline mp-button--sm" id="confirm-clear-snapshot" data-text="removeSavedSnapshot">Delete saved snapshot</button>
-      </div>
-    </dialog>
-    <p id="snapshot-status" role="status"></p>
-    <div class="snapshot-meta muted">
-      <span id="snapshot-time" hidden><span data-text="collected">Collected</span> <time id="snapshot-collected"></time></span>
-      <span id="snapshot-freshness"></span>
-      <span><span data-text="bucketZone">Historical usage zone</span> <strong id="bucket-zone"></strong></span>
+  <section class="snapshot-feedback" id="snapshot-feedback" hidden>
+    <div class="snapshot-feedback-messages">
+      <p id="live-snapshot-status" role="status"></p>
+      <p id="snapshot-status" role="status"></p>
+      <details id="collector-setup" hidden>
+        <summary data-text="collectorSetupGuide">Server setup instructions</summary>
+        <ol>
+          <li data-text="collectorSetupKey"></li>
+          <li>
+            <span data-text="collectorSetupEnvironment"></span>
+            <ul>
+              <li><code>MAGPIE_ROUTING_MAP_GATEWAY_URL</code> <span data-text="collectorSetupGatewayValue"></span></li>
+              <li><code>MAGPIE_ROUTING_MAP_ADMIN_KEY</code> <span data-text="collectorSetupKeyValue"></span></li>
+            </ul>
+          </li>
+          <li data-text="collectorSetupRefresh"></li>
+        </ol>
+      </details>
+    </div>
+    <div class="snapshot-actions" id="empty-actions" hidden>
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="show-demo" data-text="showDemo">Show example</button>
+    </div>
+    <button type="button" class="mp-button mp-button--outline mp-button--sm" id="exit-local" hidden></button>
+  </section>
+  <dialog class="snapshot-dialog" id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-heading">
+      <h2 id="settings-title" data-text="settings">Settings</h2>
+      <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="close-settings" data-text="close" autofocus>Close</button>
     </div>
     <div id="timezone-controls">
       <label for="display-timezone"><span data-text="displayZone">Display time zone</span> <strong id="display-zone"></strong></label>
-      <input type="text" class="mp-input" id="display-timezone" data-placeholder="timezoneExample" placeholder="Europe/Paris" spellcheck="false" autocomplete="off" aria-describedby="timezone-error">
-      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="apply-timezone" data-text="applyTimezone">Apply</button>
-      <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="reset-timezone" data-text="resetTimezone">Use automatic zone</button>
-      <span id="timezone-error" role="status" hidden></span>
+      <p class="muted" id="timezone-help" data-text="displayZoneHelp">This changes the displayed times. Historical usage keeps its original time zone and totals.</p>
+      <div class="snapshot-actions">
+        <input type="text" class="mp-input" id="display-timezone" data-placeholder="timezoneExample" placeholder="Europe/Paris" spellcheck="false" autocomplete="off" aria-describedby="timezone-help timezone-error">
+        <button type="button" class="mp-button mp-button--outline mp-button--sm" id="apply-timezone" data-text="applyTimezone">Apply</button>
+        <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="reset-timezone" data-text="resetTimezone">Use automatic zone</button>
+      </div>
+      <p id="timezone-error" role="status" hidden></p>
     </div>
-  </section>
+    <div class="server-settings" hidden>
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="clear-live-snapshot" data-text="removeSavedSnapshot" aria-haspopup="dialog">Delete server snapshot</button>
+    </div>
+  </dialog>
+  <dialog class="snapshot-dialog" id="confirm-live-clear" aria-labelledby="delete-title" aria-describedby="delete-scope">
+    <h2 id="delete-title" data-text="confirmRemoveSnapshot">Delete the snapshot saved on the Magpie server?</h2>
+    <p id="delete-scope" data-text="removeSnapshotScope">This removes the saved map. Your Magpie configuration, historical usage and imported files are unaffected.</p>
+    <div class="snapshot-actions dialog-actions">
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="cancel-live-clear" data-text="cancelAction" autofocus>Cancel</button>
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="confirm-clear-snapshot" data-text="removeSavedSnapshot">Delete server snapshot</button>
+    </div>
+  </dialog>
   <div id="snapshot-graph" hidden>
     <p id="counts" class="mp-typography mp-typography--muted"></p>
     <div class="range-toolbar">
@@ -67,14 +100,18 @@
         <button type="button" data-period="7d" aria-pressed="false" data-text="7d">Last 7 days</button>
         <button type="button" data-period="30d" aria-pressed="false" data-text="30d">Last 30 days</button>
       </div>
+      <details class="header-disclosure usage-zone" id="usage-zone">
+        <summary class="muted" id="usage-zone-toggle" data-text="bucketZone">Usage time zone</summary>
+        <p class="disclosure-panel" id="bucket-zone"></p>
+      </details>
       <div class="period-switch" role="group" data-aria="metric" aria-label="Usage metric">
         <button type="button" data-metric="calls" aria-pressed="true" data-text="calls">Calls</button>
         <button type="button" data-metric="tokens" aria-pressed="false" data-title="tokensTip" title="Input and output tokens combined" data-text="tokens">Tokens</button>
       </div>
       <span class="muted" id="usage-status" role="status" hidden></span>
     </div>
-    <section class="details" data-aria="selectionDetails" aria-label="Selection details" aria-live="polite">
-      <div><h2 id="detail-title">Configuration overview</h2><code id="detail-id"></code><p class="muted" id="detail-usage" hidden></p></div>
+    <section class="details" data-aria="selectionDetails" aria-label="Selection details" aria-live="polite" hidden>
+      <div><h2 id="detail-title"></h2><code id="detail-id"></code><p class="muted" id="detail-usage" hidden></p></div>
       <div class="detail-body"><p class="detail-note" id="detail-note" hidden></p><div class="tags" id="detail-tags"></div>
         <p class="muted" id="detail-extra"></p><ol id="detail-rules" class="detail-rules" hidden></ol>
         <div class="detail-filter" id="detail-filter" hidden>
@@ -168,6 +205,7 @@
     <div class="legend" data-aria="legend" aria-label="Connection legend">
       <span data-text="groupEdge">Group route</span><span class="direct" data-text="directEdge">Direct route</span><span class="system" data-text="systemVision">System vision</span><span class="inactive" data-text="inactiveEdge">Disabled or unavailable</span>
       <span class="rank" data-text="rank">Group priority</span>
+      <p data-text="purpose">Lines show candidate routes from the configuration.</p>
     </div>
   </div>
   <noscript>Enable JavaScript to view the routing map.</noscript>

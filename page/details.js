@@ -186,7 +186,7 @@
     asList(links.slice(0, 8), section);
     if (links.length > 8) {
       const rest = element('details', '');
-      rest.append(element('summary', 'muted', `其余 ${links.length - 8} 项`));
+      rest.append(element('summary', 'muted', t('remainingItems', links.length - 8)));
       asList(links.slice(8), rest);
       section.append(rest);
     }

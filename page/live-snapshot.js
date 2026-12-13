@@ -4,33 +4,38 @@
   const host = window.magpie;
   const servicePage = document.body.hasAttribute('data-routing-map-service');
   const update = byId('refresh-live-snapshot');
-  const restore = byId('restore-live-snapshot');
+  const restore = byId('exit-local');
   const remove = byId('clear-live-snapshot');
   const confirm = byId('confirm-live-clear');
-  const status = byId('live-snapshot-status');
   const format = /^[0-9a-f]{64}$/;
   const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
-  const known = new Set(['accessDenied', 'accessUnconfigured', 'collectorUnconfigured',
+  const known = new Set(['accessDenied', 'accessUnconfigured', 'collectorUnconfigured', 'collectorUnavailable',
     'snapshotBusy', 'unauthorized', 'noHost']);
   let busy = false;
   let checking = false;
+  let feedbackTimeout;
 
-  function display(message, failed = false) {
-    if (message) status.dataset.text = message;
-    else delete status.dataset.text;
-    status.toggleAttribute('data-error', failed);
-    status.textContent = message ? routingTranslator(view.locale)(message) : '';
+  function display(message, tone = 'working', retained = false) {
+    clearTimeout(feedbackTimeout);
+    view.liveFeedback = message ? { message, tone, retained } : null;
     renderSnapshotStatus();
+    if (message && tone === 'success') feedbackTimeout = setTimeout(() => display(null), 4500);
   }
 
-  function fail(error) {
-    const message = known.has(error?.message) ? error.message : 'serviceUnavailable';
+  function fail(error, action) {
+    const fallback = { refresh: 'refreshFailed', clear: 'deleteFailed' }[action] || 'serviceUnavailable';
+    const code = error?.message;
+    const reason = action === 'refresh' && code === 'serviceUnavailable' ? 'collectorUnavailable' : code;
+    const message = known.has(reason) ? reason : fallback;
     if (message === 'accessDenied' || message === 'accessUnconfigured') {
       view.saved = false;
-      confirm.close();
-      if (view.source?.saved) useSource(null);
+      if (confirm.open) confirm.close();
+      if (view.source?.saved) {
+        if (settings.open) settings.close();
+        useSource(null);
+      }
     }
-    display(message, true);
+    display(message, 'error', action === 'refresh' || action === 'snapshot');
   }
 
   async function options() {
@@ -72,16 +77,17 @@
   }
 
   async function perform(action) {
-    if (busy || view.reading) return;
+    if (busy || view.fileFeedback?.tone === 'working') return;
     busy = true;
-    const controls = [update, restore, remove, byId('show-demo'), byId('open-snapshot'), byId('clear-snapshot')];
+    view.fileFeedback = null;
+    const controls = [update, restore, remove, byId('show-demo'), byId('open-snapshot')];
+    const activeControl = controls.find(button => button === document.activeElement);
     for (const button of controls) button.disabled = true;
+    let path = action === 'open' ? 'snapshot' : action;
     try {
-      const initial = action === 'open';
-      let path = initial ? 'snapshot' : action;
-      display({ snapshot: 'readingFile', refresh: 'refreshingSnapshot', clear: 'clearingSnapshot' }[path]);
+      display({ snapshot: 'loadingSnapshot', refresh: 'refreshingSnapshot', clear: 'clearingSnapshot' }[path]);
       let response = await call(path);
-      if (initial && !response) {
+      if (action === 'open' && !response) {
         display('refreshingSnapshot');
         path = 'refresh';
         response = await call(path);
@@ -91,12 +97,15 @@
       if (source) await credential();
       view.saved = Boolean(source);
       useSource(source ? { ...source, saved: true } : null);
-      display(path === 'clear' ? 'snapshotCleared' : path === 'refresh' ? 'snapshotRefreshed' : '');
+      display({ clear: 'snapshotCleared', refresh: 'snapshotRefreshed' }[path], 'success');
     } catch (error) {
-      fail(error);
+      fail(error, path);
     } finally {
       busy = false;
       for (const button of controls) button.disabled = false;
+      if (activeControl && document.activeElement === document.body) {
+        (activeControl === restore && restore.hidden ? moreToggle : activeControl).focus({ preventScroll: true });
+      }
     }
   }
 
@@ -113,9 +122,10 @@
   }
 
   async function start() {
-    for (const id of ['show-demo', 'clear-snapshot', 'snapshot-file']) {
-      byId(id).addEventListener(id === 'snapshot-file' ? 'change' : 'click', () => display(''));
-    }
+    byId('show-demo').addEventListener('click', () => display(null));
+    byId('snapshot-file').addEventListener('change', () => {
+      if (view.fileFeedback?.tone === 'working') display(null);
+    });
     if (!host?.ready || !host.options?.get || !crypto.subtle ||
         !(here.protocol === 'https:' || (here.protocol === 'http:' && local))) throw new Error('noHost');
     display('signingIn');
@@ -138,11 +148,15 @@
     }
     update.hidden = false;
     update.addEventListener('click', () => perform('refresh'));
-    restore.addEventListener('click', () => perform('snapshot'));
+    restore.addEventListener('click', () => { if (view.saved) perform('snapshot'); });
     remove.addEventListener('click', () => confirm.showModal());
+    confirm.addEventListener('close', () => {
+      if (settings.open && view.source?.saved) remove.focus({ preventScroll: true });
+    });
     byId('cancel-live-clear').addEventListener('click', () => confirm.close());
     byId('confirm-clear-snapshot').addEventListener('click', () => {
       confirm.close();
+      settings.close();
       perform('clear');
     });
     host.onVisibility?.(visible => { if (visible) checkLogin(); });
