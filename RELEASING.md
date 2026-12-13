@@ -26,7 +26,7 @@
 ## 发布流程
 
 1. 查 `npm view magpie-routing-map versions dist-tags --json`、公开仓库的标签与 Releases。核对基线、变更影响、目标版本和渠道。将确定的版本写入 `package.json`，运行 `npm test`，在隔离环境验证全新安装和从旧版升级。将审过的发行文件同步至公开仓库 `ren2019/magpie-routing-map` 的 `main`，包括发布工作流和脚本。
-2. 在公开仓库执行 `gh workflow run publish.yml --ref main`。手动运行只测试和打包。确认目标提交的 package 作业通过，publish 作业跳过。
+2. 在公开仓库执行 `gh workflow run publish.yml --ref main`。手动运行只预检、测试和打包。确认目标提交的 package 作业通过，publish 和 verify 作业跳过。
 3. 在干净、已同步的公开仓库确认 HEAD 是刚验收的提交。只有指向公开 `main` 可达提交的新 `npm-v<version>` 标签才触发 npm 发布。版本必须与 `package.json` 完全相同。
 
    ```sh
@@ -37,6 +37,6 @@
 
 4. 检查[工作流](https://github.com/ren2019/magpie-routing-map/actions/workflows/publish.yml)和 `npm view magpie-routing-map dist-tags`。核对实际下载包的完整性和隔离安装结果。用同一公开提交的 `v<version>` 标签创建对应类型的 GitHub Release，上传 npm 原包及其 SHA-256 校验文件。`v<version>` 标签本身不会发布到 npm。
 
-npm 可信发布绑定公开仓库、`publish.yml` 和仅接受 `npm-v*` 标签的 `npm-publish` 环境。发布作业校验归档摘要，通过 OIDC 发布并附带来源证明，再核对公开的渠道和完整性值。
+npm 可信发布绑定公开仓库、`publish.yml` 和仅接受 `npm-v*` 标签的 `npm-publish` 环境。只有 publish 作业能申请 OIDC 令牌。它重新计算归档摘要，发布后核对公开渠道和完整性值。独立的只读 verify 作业使用 `npm audit signatures` 验证签名和来源证明，核对包名、版本、摘要、GitHub 可信发布者、工作流、标签、提交和运行编号。手动预演与标签构建使用同一个[校验脚本](.github/scripts/release_checks.py)。脚本拒绝已发布版本、版本回退和不连续的预览编号，并逐文件比对归档与 Git 提交。
 
 验证超时时，先比较 `npm view "magpie-routing-map@$version" dist.integrity` 和构建结果。已发布版本不可覆盖，保留已有 Git 标签。若 npm 已成功且摘要一致，只补缺失步骤。若要修正已发布的包，使用新版本号。

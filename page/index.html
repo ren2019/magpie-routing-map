@@ -75,7 +75,7 @@
       <p class="muted" id="timezone-help" data-text="displayZoneHelp">This changes the displayed times. Historical usage keeps its original time zone and totals.</p>
       <div class="snapshot-actions">
         <input type="text" class="mp-input" id="display-timezone" data-placeholder="timezoneExample" placeholder="Europe/Paris" spellcheck="false" autocomplete="off" aria-describedby="timezone-help timezone-error">
-        <button type="button" class="mp-button mp-button--outline mp-button--sm" id="apply-timezone" data-text="applyTimezone">Apply</button>
+        <button type="button" class="mp-button mp-button--outline mp-button--sm" id="apply-timezone" data-text="apply">Apply</button>
         <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="reset-timezone" data-text="resetTimezone">Use automatic zone</button>
       </div>
       <p id="timezone-error" role="status" hidden></p>
@@ -92,21 +92,43 @@
       <button type="button" class="mp-button mp-button--outline mp-button--sm" id="confirm-clear-snapshot" data-text="removeSavedSnapshot">Delete server snapshot</button>
     </div>
   </dialog>
+  <dialog class="snapshot-dialog" id="range-dialog" aria-labelledby="range-title" aria-describedby="range-help">
+    <div class="dialog-heading">
+      <h2 id="range-title" data-text="customRange">Custom dates</h2>
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="close-range" data-text="close">Close</button>
+    </div>
+    <p class="muted" id="range-help"></p>
+    <div id="range-controls" hidden>
+      <div id="range-fields">
+        <label><span data-text="rangeStart">Start date</span><input type="date" id="range-start" class="mp-input" min="0001-01-01" required></label>
+        <label><span data-text="rangeEnd">End date</span><input type="date" id="range-end" class="mp-input" min="0001-01-01" required></label>
+      </div>
+      <p class="muted" id="range-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="mp-button mp-button--outline mp-button--sm" id="apply-range" data-text="apply">Apply</button>
+      </div>
+    </div>
+  </dialog>
   <div id="snapshot-graph" hidden>
     <p id="counts" class="mp-typography mp-typography--muted"></p>
     <div class="range-toolbar">
       <div class="period-switch" role="group" data-aria="range" aria-label="Usage range">
-        <button type="button" data-period="today" aria-pressed="true" data-text="today">Today</button>
-        <button type="button" data-period="7d" aria-pressed="false" data-text="7d">Last 7 days</button>
+        <button type="button" data-period="today" aria-pressed="false" data-text="today">Today</button>
+        <button type="button" data-period="7d" aria-pressed="true" data-text="7d">Last 7 days</button>
         <button type="button" data-period="30d" aria-pressed="false" data-text="30d">Last 30 days</button>
+      </div>
+      <div class="period-switch" id="range-navigation" role="group" data-aria="rangeNavigation">
+        <button type="button" id="range-previous" data-aria="previousRange" data-title="previousRange" hidden>‹</button>
+        <button type="button" id="custom-range" aria-haspopup="dialog" aria-pressed="false"><span id="range-label" data-text="customRange">Custom dates</span></button>
+        <button type="button" id="range-next" data-aria="nextRange" data-title="nextRange" hidden>›</button>
       </div>
       <details class="header-disclosure usage-zone" id="usage-zone">
         <summary class="muted" id="usage-zone-toggle" data-text="bucketZone">Usage time zone</summary>
         <p class="disclosure-panel" id="bucket-zone"></p>
       </details>
       <div class="period-switch" role="group" data-aria="metric" aria-label="Usage metric">
-        <button type="button" data-metric="calls" aria-pressed="true" data-text="calls">Calls</button>
-        <button type="button" data-metric="tokens" aria-pressed="false" data-title="tokensTip" title="Input and output tokens combined" data-text="tokens">Tokens</button>
+        <button type="button" data-metric="calls" aria-pressed="false" data-text="calls">Calls</button>
+        <button type="button" data-metric="tokens" aria-pressed="true" data-title="tokensTip" title="Input and output tokens combined" data-text="tokens">Tokens</button>
       </div>
       <span class="muted" id="usage-status" role="status" hidden></span>
     </div>

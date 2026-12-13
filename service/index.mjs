@@ -25,31 +25,35 @@ const routes = new Map([
   ['POST /api/clear', 'clear'],
 ]);
 const paths = new Set(['/api/snapshot', '/api/refresh', '/api/clear']);
+const usagePath = /^\/api\/usage\/(\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})$/;
 const failures = new Map([
   [2, [503, 'collectorUnconfigured']],
   [3, [502, 'unauthorized']],
   [4, [503, 'serviceUnavailable']],
   [5, [404, 'snapshotMissing']],
   [6, [409, 'snapshotBusy']],
+  [7, [400, 'invalidUsageRange']],
+  [8, [422, 'usageRangeUnsupported']],
 ]);
 
 function apiError(status, error) {
   return Response.json({ error }, { status, headers: apiHeaders });
 }
 
-async function runWorker(operation) {
+async function runWorker(operation, period) {
   if (!isAbsolute(dataHome)) return failures.get(4);
   const environment = [
     'PATH', 'HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'LANG', 'LC_ALL',
     'SSL_CERT_FILE', 'SSL_CERT_DIR', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE', 'UV_PYTHON_INSTALL_DIR',
   ];
-  if (operation === 'refresh') {
+  if (operation === 'refresh' || operation === 'range') {
     environment.push('MAGPIE_ROUTING_MAP_GATEWAY_URL', 'MAGPIE_ROUTING_MAP_ADMIN_KEY');
   }
   const env = Object.fromEntries(environment
     .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
   const args = ['python3', '-B', worker, operation, dataDir];
   if (operation === 'refresh') args.push(process.execPath);
+  if (operation === 'range') args.push(period);
   const child = Bun.spawn(args, {
     cwd: root, env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore',
   });
@@ -63,8 +67,8 @@ async function runWorker(operation) {
   }
 }
 
-function workerRequest(operation) {
-  return runWorker(operation).catch(() => failures.get(4));
+function workerRequest(operation, period) {
+  return runWorker(operation, period).catch(() => failures.get(4));
 }
 
 function workerResponse([status, result]) {
@@ -101,6 +105,7 @@ async function servePage() {
 function handler(port, key) {
   const access = snapshotAccess(key);
   let refresh;
+  let range;
   return async request => {
     const { pathname, search } = new URL(request.url);
     const { method } = request;
@@ -113,7 +118,8 @@ function handler(port, key) {
       const nonce = access.issue();
       return nonce ? Response.json({ nonce }, { headers: apiHeaders }) : apiError(503, 'accessUnconfigured');
     }
-    if (!search && paths.has(pathname)) {
+    const pickedPeriod = usagePath.exec(pathname)?.[1];
+    if (!search && (paths.has(pathname) || pickedPeriod)) {
       if (origin !== 'null') return apiError(403, 'accessDenied');
       if (method === 'OPTIONS') {
         return new Response(null, {
@@ -125,7 +131,7 @@ function handler(port, key) {
           },
         });
       }
-      const operation = routes.get(`${method} ${pathname}`);
+      const operation = pickedPeriod && method === 'POST' ? 'range' : routes.get(`${method} ${pathname}`);
       if (!operation) return apiError(405, 'accessDenied');
       if (!access.accept(method, pathname, request.headers.get(proofHeader))) {
         return apiError(401, 'accessDenied');
@@ -133,6 +139,14 @@ function handler(port, key) {
       if (operation === 'refresh') {
         refresh ??= workerRequest(operation).finally(() => { refresh = undefined; });
         return workerResponse(await refresh);
+      }
+      if (operation === 'range') {
+        if (range && range.period !== pickedPeriod) return apiError(409, 'snapshotBusy');
+        range ??= {
+          period: pickedPeriod,
+          result: workerRequest(operation, pickedPeriod).finally(() => { range = undefined; }),
+        };
+        return workerResponse(await range.result);
       }
       if (operation === 'clear' && refresh) return apiError(409, 'snapshotBusy');
       return workerResponse(await workerRequest(operation));

@@ -1,3 +1,4 @@
+from base64 import b64encode
 import json
 from pathlib import Path
 import posixpath
@@ -52,6 +53,11 @@ class DistributionPackageTest(TestCase):
                         self.assertIn(posixpath.normpath(unquote(link.path)), names, f"README link {target}")
 
                 self.assertEqual(names, expected)
+                icon = manifest["magpie"]["page"]["icon"]
+                self.assertIn(icon, names)
+                with archive.extractfile(f"package/{icon}") as file:
+                    encoded_icon = b64encode(file.read()).decode("ascii")
+                self.assertEqual(manifest["magpie"]["icon"], f"data:image/svg+xml;base64,{encoded_icon}")
                 for member in archive.getmembers():
                     with archive.extractfile(member) as file:
                         self.assertNotIn(marker, file.read(), member.name)

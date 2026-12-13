@@ -290,7 +290,7 @@ def envelope(status, kind, snapshot=None, *, version=None, quotas="not-collected
     }
 
 
-def collect(origin, key):
+def collect(origin, key, requested_periods=PERIODS):
     if not origin or not valid_admin_key(key):
         return envelope("unconfigured", "magpie")
 
@@ -332,9 +332,13 @@ def collect(origin, key):
     model_refs = snapshot["details"]["model"].keys()
     periods = {}
     snapshot["usage"] = {}
-    for period in PERIODS:
+    for period in requested_periods:
         try:
-            bucket = usage_bucket(read(USAGE + period), key_refs, model_refs)
+            payload = read(USAGE + period)
+            if period not in PERIODS and payload.get("period") != period:
+                periods[period] = "unsupported"
+                continue
+            bucket = usage_bucket(payload, key_refs, model_refs)
         except ReadFailed as error:
             periods[period] = str(error)
         except (AttributeError, TypeError, ValueError):

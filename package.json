@@ -1,6 +1,6 @@
 {
   "name": "magpie-routing-map",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A read-only routing map for Magpie Web with page-plugin support. Tested on Magpie Web v0.1.6199.",
   "license": "MIT",
   "repository": {
@@ -27,6 +27,7 @@
     "service/index.mjs",
     "service/authorization.mjs",
     "service/validate-snapshot.cjs",
+    "page/icon.svg",
     "page/index.html",
     "page/demo-data.js",
     "page/details.css",
@@ -46,14 +47,16 @@
   },
   "magpie": {
     "name": "Routing Map",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+CiAgPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMS41IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPgogICAgPHBhdGggZD0iTTQuNSA4SDhsMy41LTMuNU04IDhsMy41IDMuNSIvPgogICAgPGNpcmNsZSBjeD0iMyIgY3k9IjgiIHI9IjEuNSIvPgogICAgPGNpcmNsZSBjeD0iMTIuNSIgY3k9IjMuNSIgcj0iMS41Ii8+CiAgICA8Y2lyY2xlIGN4PSIxMi41IiBjeT0iMTIuNSIgcj0iMS41Ii8+CiAgPC9nPgo8L3N2Zz4K",
     "summary": {
       "en": "See how Magpie is configured. Follow each gateway key through routing groups to its candidate models and providers.",
       "zh": "一张图看懂 Magpie 当前的配置。点选网关 Key，查看它关联的路由组、候选模型和供应商。"
     },
     "page": {
       "title": "Routing Map",
-      "titles": { "zh": "路由连线图" },
+      "titles": { "zh": "路由线路图" },
       "file": "page/index.html",
+      "icon": "page/icon.svg",
       "service": { "port": 18765, "option": "routingMapPort" }
     }
   }

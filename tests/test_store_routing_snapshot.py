@@ -47,9 +47,9 @@ class StoreRoutingSnapshotTest(TestCase):
         self.data = self.root / "share" / "magpie" / "routing-map"
         self.file = self.data / "routing-snapshot.json"
 
-    def store(self, action, origin=None, token=TOKEN, data=None):
-        runtime = [RUNTIME] if action == "refresh" else []
-        return subprocess.run([*COMMAND, action, str(data or self.data), *runtime], env=store_env(origin, token),
+    def store(self, action, origin=None, token=TOKEN, data=None, period=None):
+        args = [RUNTIME] if action == "refresh" else [period] if action == "range" else []
+        return subprocess.run([*COMMAND, action, str(data or self.data), *args], env=store_env(origin, token),
                               capture_output=True, timeout=10)
 
     def outcome(self, result, status, output=b""):
@@ -98,6 +98,37 @@ class StoreRoutingSnapshotTest(TestCase):
         self.outcome(self.store("clear", token=None), 0)
         self.outcome(self.store("clear", token=None), 0)
         self.outcome(self.store("read", token=None), 5)
+
+    def test_custom_range_is_read_only_and_requires_the_requested_period(self):
+        responses = topology("Current")
+        period = "2026-11-13..2026-11-13"
+        usage_path = USAGE + period
+        responses[usage_path] = (200, {
+            "period": period,
+            "since": "2026-11-13T00:00:00+01:00",
+            "callerKeys": [{"id": "bootstrap-identity", "callerKeyId": "bootstrap-identity",
+                            "calls": 3, "input": 40, "output": 10}],
+            "models": [],
+        })
+        with gateway(responses) as (origin, requests):
+            stored = self.outcome(self.store("refresh", origin), 0, output=None)
+            requests.clear()
+            result = self.outcome(self.store("range", origin, period=period), 0, output=None)
+            usage = json.loads(result)["snapshot"]["usage"]
+            self.assertEqual(list(usage), [period])
+            self.assertEqual(list(usage[period]["keys"].values()), [{"calls": 3, "tokens": 50}])
+            self.assertNotIn(b"bootstrap-identity", result)
+            self.assertEqual([path for _, path, _ in requests if path.startswith(USAGE)], [usage_path])
+            self.assertTrue(all(method == "GET" and auth == f"Bearer {TOKEN}" for method, _, auth in requests))
+            self.assertEqual(self.file.read_bytes(), stored)
+
+            responses[usage_path][1]["period"] = "30d"
+            self.outcome(self.store("range", origin, period=period), 8)
+            self.assertEqual(self.file.read_bytes(), stored)
+            requests.clear()
+            for invalid in ("2026-11-13..2026-11-12", "2026-02-30..2026-03-01"):
+                self.outcome(self.store("range", origin, period=invalid), 7)
+            self.assertEqual(requests, [])
 
     def test_collection_errors_preserve_the_saved_snapshot(self):
         responses = topology("Previous")

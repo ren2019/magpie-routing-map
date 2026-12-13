@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor HEAD origin/main
-          node .github/scripts/npm-release.mjs >> "$GITHUB_OUTPUT"
+          python3 .github/scripts/release_checks.py candidate >> "$GITHUB_OUTPUT"
       - run: npm test
       - name: Pack and rehearse publication
         id: pack
@@ -44,9 +44,9 @@ jobs:
           CHANNEL: ${{ steps.release.outputs.channel }}
         run: |
           set -euo pipefail
-          npm pack --json > "$RUNNER_TEMP/pack.json"
-          echo "integrity=$(jq -er '.[0].integrity' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
+          npm pack
           mv magpie-routing-map-*.tgz package.tgz
+          python3 .github/scripts/release_checks.py pack >> "$GITHUB_OUTPUT"
           npm publish ./package.tgz --dry-run --access public --ignore-scripts --tag "$CHANNEL"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
@@ -98,3 +98,23 @@ jobs:
           done
           echo "::error::Check the public registry before retrying this release"
           exit 1
+
+  verify:
+    needs: [package, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+      INTEGRITY: ${{ needs.package.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Verify npm signatures, GitHub publisher and exact provenance
+        run: python3 .github/scripts/release_checks.py published

@@ -22,8 +22,9 @@ const view = {
   liveFeedback: null,
   zoneOverride: null,
   invalidZone: false,
+  range: null,
+  rangeFeedback: null,
 };
-const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const sandboxedPlugin = Boolean(window.magpie) && window !== window.parent;
 let t, dateFormat, clockFormat, dateStamp, fullTimeFormat, countFormat, contextFormat, axisFormat;
 let data, keys, direct, groupRows, usedModels;
@@ -37,8 +38,21 @@ const periods = [...document.querySelectorAll('[data-period]')];
 const metrics = [...document.querySelectorAll('[data-metric]')];
 const axes = [...document.querySelectorAll('[data-axis]')];
 const keySort = document.querySelector('#key-sort');
-let period = 'today';
-let metric = 'calls';
+const rangeToggle = byId('custom-range');
+const rangeDialog = byId('range-dialog');
+const rangeControls = byId('range-controls');
+const applyRange = byId('apply-range');
+const rangeLabel = byId('range-label');
+const rangeStart = byId('range-start');
+const rangeEnd = byId('range-end');
+const rangeError = byId('range-error');
+const rangePrevious = byId('range-previous');
+const rangeNext = byId('range-next');
+const DAY_MS = 86_400_000;
+let fetchRange;
+let rangeRequest = 0;
+let period = '7d';
+let metric = 'tokens';
 let focus = null;
 let blockedColumns = new Set();
 
@@ -472,8 +486,16 @@ function axisStep(maximum) {
   return [1, 2, 2.5, 5, 10].find(step => step * size * 4 >= maximum) * size;
 }
 
+function visibleSource() {
+  return view.range?.source || view.source;
+}
+
+function visibleUsage() {
+  return data.usage[view.range?.period || period];
+}
+
 function showUsage() {
-  const usage = data.usage?.[period];
+  const usage = visibleUsage();
   const tables = { key: usage?.keys, group: usage?.groups, model: usage?.models };
   const largest = { key: 0, group: 0, model: 0 };
   for (const node of nodes.values()) {
@@ -505,10 +527,12 @@ function showUsage() {
   }
   updateUsageDetail(focus);
   const status = document.querySelector('#usage-status');
-  status.hidden = Boolean(usage);
-  status.textContent = usage ? '' : t('usagePeriodUnavailable');
+  const message = view.rangeFeedback || (view.range ? 'usageRangeLive' : !usage && 'usagePeriodUnavailable');
+  status.hidden = !message;
+  status.textContent = message ? t(message) : '';
+  renderRangeControls();
   for (const button of periods) {
-    button.setAttribute('aria-pressed', String(button.dataset.period === period));
+    button.setAttribute('aria-pressed', String(!view.range && button.dataset.period === period));
   }
   for (const button of metrics) {
     button.setAttribute('aria-pressed', String(button.dataset.metric === metric));
@@ -520,7 +544,7 @@ function showUsage() {
 
 function sortKeys() {
   const sort = keySort.value;
-  const values = data.usage?.[period]?.keys || {};
+  const values = visibleUsage()?.keys || {};
   const factor = sort === 'desc' ? -1 : 1;
   const order = [...keys].sort((a, b) => {
     const gap = sort === 'name' ? 0 : factor * ((values[a.ref]?.[metric] || 0) - (values[b.ref]?.[metric] || 0));
@@ -623,13 +647,6 @@ function dateText(value) {
   return Number.isFinite(at) ? dateFormat.format(at) : '';
 }
 
-function displayTimeZone() {
-  const magpieZone = view.source?.kind === 'magpie' ? view.source.bucketZone : null;
-  if (view.zoneOverride) return [view.zoneOverride, 'zoneOverride'];
-  if (magpieZone) return [magpieZone, 'zoneCollected'];
-  return [systemZone, 'zoneSystem'];
-}
-
 function localize() {
   document.documentElement.lang = view.locale;
   document.title = `Magpie ${t('title')}`;
@@ -644,7 +661,8 @@ function localize() {
 }
 
 function renderSnapshotStatus() {
-  const { source, fileFeedback, liveFeedback, invalidZone } = view;
+  const { fileFeedback, liveFeedback, invalidZone } = view;
+  const source = visibleSource();
   const now = Date.now();
   const temporary = Boolean(source && !source.saved);
   const hasGraph = Boolean(source && hasTopology(source.snapshot));
@@ -688,7 +706,8 @@ function renderSnapshotStatus() {
   const captured = Date.parse(source?.captured);
   const sameDay = source && dateStamp.format(captured) === dateStamp.format(now);
   collected.textContent = source ? (sameDay ? clockFormat : dateFormat).format(captured) : '';
-  const [zone, reason] = displayTimeZone();
+  const zone = fullTimeFormat.resolvedOptions().timeZone;
+  const reason = view.zoneOverride ? 'zoneOverride' : 'zoneSystem';
   const fullTime = source ? `${fullTimeFormat.format(captured)} · ${zone}` : '';
   const fullTimeText = byId('snapshot-collected-full');
   if (fullTimeText.textContent !== fullTime) fullTimeText.textContent = fullTime;
@@ -702,15 +721,17 @@ function renderSnapshotStatus() {
   byId('snapshot-graph').hidden = !hasGraph;
 }
 
-function renderSnapshot(resetFilters = false) {
+function renderSnapshot(resetFilters = false, changedUsageSource = false) {
   const selectionKind = resetFilters ? null : focus?.kind;
-  const selectionRef = focus?.ref;
+  let selectionRef = focus?.ref;
+  const selectedKeyName = changedUsageSource && focus?.kind === 'key' &&
+    keys.filter(key => key.name === focus.title).length === 1 ? focus.title : null;
   const activeElement = document.activeElement;
   const focusedRef = activeElement.dataset.ref;
   const restoreButton = activeElement.classList.contains('provider-picker') ? providerCards : nodes;
   const roleLabels = keysAndLabels => Object.fromEntries(keysAndLabels.map(key => [key, t(key)]));
   t = routingTranslator(view.locale);
-  const [timeZone] = displayTimeZone();
+  const timeZone = view.zoneOverride ?? undefined;
   dateFormat = new Intl.DateTimeFormat(view.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone });
   clockFormat = new Intl.DateTimeFormat(view.locale, { timeStyle: 'short', timeZone });
   dateStamp = new Intl.DateTimeFormat(view.locale, { dateStyle: 'short', timeZone });
@@ -725,7 +746,8 @@ function renderSnapshot(resetFilters = false) {
   localize();
   renderSnapshotStatus();
 
-  data = view.source?.snapshot;
+  const source = visibleSource();
+  data = source?.snapshot;
   const routingOptions = byId('group-routing');
   const previousRouting = routingOptions.value;
   routingOptions.length = 1;
@@ -740,13 +762,13 @@ function renderSnapshot(resetFilters = false) {
   }
   keys = data.keys.flatMap(key => key.names.map((name, index) => {
     const ref = key.refs[index];
-    const demoName = view.source === defaultSource && demoKeys.get(ref);
+    const demoName = source === defaultSource && demoKeys.get(ref);
     const lifecycle = data.keyDetails[ref] || {};
     const { state, expires, maxConcurrency, mcpDisabled, allModels, noWhitelist } = lifecycle;
     return { ...key, name: demoName ? t(demoName) : name, ref, state, expires, maxConcurrency, mcpDisabled, allModels, noWhitelist };
   }));
   groupRows = data.groups.map(group => {
-    const demoLabels = view.source === defaultSource && demoGroups.get(group.id);
+    const demoLabels = source === defaultSource && demoGroups.get(group.id);
     return demoLabels ? { ...group, name: t(demoLabels[0]), note: demoLabels[1] && t(demoLabels[1]) } : group;
   }).sort((a, b) => a.id.localeCompare(b.id, view.locale, { numeric: true }));
   for (const group of groupRows) groups.set(group.id, group);
@@ -770,9 +792,16 @@ function renderSnapshot(resetFilters = false) {
     board.parentElement.scrollLeft = 0;
   }
   showUsage();
+  if (changedUsageSource && selectionKind === 'key') {
+    const matches = keys.filter(key => key.name === selectedKeyName);
+    selectionRef = matches.length === 1 ? matches[0].ref : null;
+  }
   const selection = selectionKind === 'provider' ? providerCards.get(selectionRef) : selectionKind && nodes.get(selectionRef);
   applyFilters(selection || null);
-  if (!resetFilters && focusedRef) restoreButton.get(focusedRef)?.button.focus({ preventScroll: true });
+  if (!resetFilters && focusedRef) {
+    (changedUsageSource && activeElement.classList.contains('key')
+      ? selection?.button : restoreButton.get(focusedRef)?.button)?.focus({ preventScroll: true });
+  }
 }
 
 new ResizeObserver(locateEdges).observe(board);
@@ -808,7 +837,10 @@ keySort.addEventListener('change', sortKeys);
 document.querySelector('#group-state').addEventListener('change', () => applyFilters(focus));
 for (const button of periods) button.addEventListener('click', () => {
   period = button.dataset.period;
-  showUsage();
+  const hadRange = Boolean(view.range);
+  resetRange();
+  if (hadRange) renderSnapshot(false, true);
+  else showUsage();
 });
 for (const button of metrics) button.addEventListener('click', () => {
   metric = button.dataset.metric;
@@ -824,9 +856,119 @@ for (const menu of document.querySelectorAll('.statuses')) {
   });
 }
 
+function usageToday() {
+  const zone = visibleSource()?.bucketZone;
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: zone || undefined, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(Date.now());
+  return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type).value).join('-');
+}
+
+function calendarDate(milliseconds) {
+  return new Date(milliseconds).toISOString().slice(0, 10);
+}
+
+function renderRangeControls() {
+  const range = view.range;
+  const loading = view.rangeFeedback === 'loadingUsageRange';
+  applyRange.disabled = loading;
+  rangePrevious.hidden = rangeNext.hidden = !range;
+  rangeToggle.setAttribute('aria-pressed', String(Boolean(range)));
+  if (!range) {
+    rangeToggle.removeAttribute('aria-label');
+    rangeLabel.textContent = t('customRange');
+    return;
+  }
+  const dates = new Intl.DateTimeFormat(view.locale, { dateStyle: 'medium', timeZone: 'UTC' })
+    .formatRange(new Date(range.start), new Date(range.end));
+  rangeLabel.textContent = dates;
+  rangeToggle.setAttribute('aria-label', t('customRangeSelected', dates));
+  const windowLength = Date.parse(range.end) - Date.parse(range.start) + DAY_MS;
+  const canGoBack = Date.parse(range.start) - windowLength >= Date.parse('0001-01-01');
+  rangePrevious.setAttribute('aria-disabled', String(loading || !canGoBack));
+  rangeNext.setAttribute('aria-disabled', String(loading || range.end >= usageToday()));
+}
+
+async function loadRange(start, end) {
+  const request = ++rangeRequest;
+  const period = start + '..' + end;
+  view.rangeFeedback = 'loadingUsageRange';
+  showUsage();
+  try {
+    const source = await fetchRange(period);
+    if (request !== rangeRequest) return;
+    if (!hasTopology(source.snapshot) || !source.snapshot.usage[period]) throw new Error('usageRangeFailed');
+    view.range = { start, end, period, source: { ...source, saved: true } };
+    view.rangeFeedback = null;
+    renderSnapshot(false, true);
+  } catch (error) {
+    if (request !== rangeRequest) return;
+    view.rangeFeedback = ['usageRangeUnsupported', 'snapshotBusy', 'unauthorized'].includes(error.message)
+      ? error.message : 'usageRangeFailed';
+    showUsage();
+  }
+}
+
+function resetRange() {
+  rangeRequest++;
+  view.range = null;
+  view.rangeFeedback = null;
+  if (rangeDialog.open) rangeDialog.close();
+}
+
+rangeToggle.addEventListener('click', () => {
+  const available = Boolean(view.source?.saved && fetchRange);
+  rangeControls.hidden = !available;
+  rangeError.hidden = true;
+  const zone = visibleSource().bucketZone;
+  byId('range-help').textContent = available
+    ? t(zone ? 'rangeHelp' : 'rangeHelpUnknown', zone) : t('rangeOffline');
+  if (available) {
+    const today = usageToday();
+    rangeStart.max = rangeEnd.max = today;
+    rangeEnd.value = view.range?.end || today;
+    rangeStart.value = view.range?.start || calendarDate(Date.parse(today) - (period === '7d' ? 6 : period === '30d' ? 29 : 0) * DAY_MS);
+  }
+  rangeDialog.showModal();
+  if (available) rangeStart.focus();
+});
+byId('close-range').addEventListener('click', () => rangeDialog.close());
+applyRange.addEventListener('click', () => {
+  if (!rangeStart.reportValidity() || !rangeEnd.reportValidity()) return;
+  const start = rangeStart.value;
+  const end = rangeEnd.value;
+  if (start > end) {
+    rangeError.textContent = t('invalidUsageRange');
+    rangeError.hidden = false;
+    rangeEnd.focus();
+    return;
+  }
+  rangeDialog.close();
+  loadRange(start, end);
+});
+for (const field of [rangeStart, rangeEnd]) {
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      applyRange.click();
+    }
+  });
+}
+for (const [button, direction] of [[rangePrevious, -1], [rangeNext, 1]]) {
+  button.addEventListener('click', () => {
+    if (!view.range || button.getAttribute('aria-disabled') === 'true') return;
+    const start = Date.parse(view.range.start);
+    const end = Date.parse(view.range.end);
+    const offset = direction * (end - start + DAY_MS);
+    const shiftedEnd = Math.min(end + offset, Date.parse(usageToday()));
+    loadRange(calendarDate(shiftedEnd - (end - start)), calendarDate(shiftedEnd));
+  });
+}
+
 let loadRequest = 0;
 function useSource(source) {
   loadRequest++;
+  resetRange();
   view.source = source;
   view.fileFeedback = null;
   renderSnapshot(true);

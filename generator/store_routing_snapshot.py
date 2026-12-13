@@ -1,8 +1,10 @@
 from contextlib import contextmanager
+from datetime import date
 from errno import EACCES, EAGAIN
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -18,6 +20,8 @@ PENDING = ".routing-snapshot.pending"
 LOCK = ".routing-snapshot.lock"
 MAX_SNAPSHOT = 32 * 1024 * 1024
 UNCONFIGURED, UNAVAILABLE, MISSING, BUSY = 2, 4, 5, 6
+INVALID_RANGE, UNSUPPORTED_RANGE = 7, 8
+RANGE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.\.[0-9]{4}-[0-9]{2}-[0-9]{2}")
 NO_FOLLOW = os.O_NOFOLLOW | os.O_NONBLOCK
 
 
@@ -122,18 +126,42 @@ def change_snapshot(directory, action, origin, key, runtime):
         return 0, data
 
 
-def run(action, path, runtime):
+def range_snapshot(origin, key, period):
+    if not RANGE.fullmatch(period):
+        return INVALID_RANGE, None
+    start, end = period.split("..")
+    try:
+        if date.fromisoformat(start) > date.fromisoformat(end):
+            return INVALID_RANGE, None
+    except ValueError:
+        return INVALID_RANGE, None
+
+    result = collect(origin, key, (period,))
+    status = EXIT_CODES[result["status"]]
+    if status:
+        return status, None
+    outcome = result["capabilities"]["usage"]["periods"][period]
+    if outcome not in ("available", "empty"):
+        return {"unsupported": UNSUPPORTED_RANGE, "unauthorized": EXIT_CODES["unauthorized"]}.get(outcome, UNAVAILABLE), None
+    verify_envelope(result)
+    data = json.dumps(result, allow_nan=False, separators=(",", ":")).encode() + b"\n"
+    return (0, data) if len(data) <= MAX_SNAPSHOT else (UNAVAILABLE, None)
+
+
+def run(action, path, arg):
     origin, key = None, None
-    if action == "refresh":
+    if action in ("refresh", "range"):
         origin = gateway_origin(os.environ.get(GATEWAY_ENV))
         key = os.environ.get(KEY_ENV)
         if not origin or not valid_admin_key(key):
             return UNCONFIGURED, None
+    if action == "range":
+        return range_snapshot(origin, key, arg)
     try:
         with private_directory(path, create=action == "refresh") as directory:
             if action == "read":
                 return 0, read_snapshot(directory)
-            return change_snapshot(directory, action, origin, key, runtime)
+            return change_snapshot(directory, action, origin, key, arg)
     except FileNotFoundError:
         if action == "read":
             return MISSING, None
@@ -145,14 +173,14 @@ def run(action, path, runtime):
 def main():
     if len(sys.argv) < 3:
         return UNAVAILABLE
-    action, directory, *runtime = sys.argv[1:]
-    if (action not in ("read", "refresh", "clear") or not os.path.isabs(directory)
-            or len(runtime) != (1 if action == "refresh" else 0)
-            or runtime and not os.path.isabs(runtime[0])):
+    action, directory, *args = sys.argv[1:]
+    if (action not in ("read", "refresh", "clear", "range") or not os.path.isabs(directory)
+            or len(args) != (1 if action in ("refresh", "range") else 0)
+            or action == "refresh" and not os.path.isabs(args[0])):
         return UNAVAILABLE
     os.umask(0o077)
     try:
-        status, data = run(action, Path(directory), runtime[0] if runtime else None)
+        status, data = run(action, Path(directory), args[0] if args else None)
         if data is not None:
             with os.fdopen(os.dup(1), "wb") as output:
                 output.write(data)

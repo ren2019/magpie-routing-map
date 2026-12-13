@@ -146,6 +146,16 @@
       location.replace(host.service);
       return;
     }
+    fetchRange = async period => {
+      try {
+        const source = readSnapshotEnvelope(await call('usage/' + period));
+        await credential();
+        return source;
+      } catch (error) {
+        if (['accessDenied', 'accessUnconfigured'].includes(error.message)) fail(error);
+        throw error;
+      }
+    };
     update.hidden = false;
     update.addEventListener('click', () => perform('refresh'));
     restore.addEventListener('click', () => { if (view.saved) perform('snapshot'); });
