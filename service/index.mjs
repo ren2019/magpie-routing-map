@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { snapshotAccess } from './authorization.mjs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
@@ -7,8 +8,6 @@ const root = resolve(import.meta.dir, '..');
 const page = join(root, 'page');
 const worker = join(root, 'generator', 'store_routing_snapshot.py');
 const service = manifest.magpie.page.service;
-const accessKey = process.env.MAGPIE_ROUTING_MAP_ACCESS_KEY;
-const adminKey = process.env.MAGPIE_ROUTING_MAP_ADMIN_KEY;
 const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
 const dataDir = join(dataHome, 'magpie', 'routing-map');
 
@@ -19,8 +18,7 @@ const responseHeaders = {
   'X-Content-Type-Options': 'nosniff',
 };
 const apiHeaders = { ...responseHeaders, 'Access-Control-Allow-Origin': 'null', Vary: 'Origin' };
-const keyHeader = 'X-Routing-Map-Key';
-const keyFormat = /^[a-f0-9]{64}$/;
+const proofHeader = 'X-Routing-Map-Proof';
 const routes = new Map([
   ['GET /api/snapshot', 'read'],
   ['POST /api/refresh', 'refresh'],
@@ -100,7 +98,8 @@ async function servePage() {
   });
 }
 
-function handler(port) {
+function handler(port, key) {
+  const access = snapshotAccess(key);
   let refresh;
   return async request => {
     const { pathname, search } = new URL(request.url);
@@ -108,6 +107,11 @@ function handler(port) {
     const origin = request.headers.get('Origin');
     if (request.headers.get('Host') !== `127.0.0.1:${port}` || (origin !== null && origin !== 'null')) {
       return new Response(null, { status: 403, headers: responseHeaders });
+    }
+    if (!search && method === 'GET' && pathname === '/api/challenge') {
+      if (origin !== 'null') return apiError(403, 'accessDenied');
+      const nonce = access.issue();
+      return nonce ? Response.json({ nonce }, { headers: apiHeaders }) : apiError(503, 'accessUnconfigured');
     }
     if (!search && paths.has(pathname)) {
       if (origin !== 'null') return apiError(403, 'accessDenied');
@@ -117,18 +121,13 @@ function handler(port) {
           headers: {
             ...apiHeaders,
             'Access-Control-Allow-Methods': pathname === '/api/snapshot' ? 'GET' : 'POST',
-            'Access-Control-Allow-Headers': keyHeader,
+            'Access-Control-Allow-Headers': proofHeader,
           },
         });
       }
       const operation = routes.get(`${method} ${pathname}`);
       if (!operation) return apiError(405, 'accessDenied');
-      if (!accessKey || !keyFormat.test(accessKey) || accessKey === adminKey || accessKey === process.env.MAGPIE_WEB_KEY) {
-        return apiError(503, 'accessUnconfigured');
-      }
-      const provided = request.headers.get(keyHeader);
-      if (!provided || !keyFormat.test(provided) ||
-          !timingSafeEqual(Buffer.from(provided), Buffer.from(accessKey))) {
+      if (!access.accept(method, pathname, request.headers.get(proofHeader))) {
         return apiError(401, 'accessDenied');
       }
       if (operation === 'refresh') {
@@ -148,11 +147,11 @@ function handler(port) {
   };
 }
 
-async function start(port) {
+async function start(port, key) {
   const deadline = performance.now() + 16_000;
   for (;;) {
     try {
-      return Bun.serve({ hostname: '127.0.0.1', port, idleTimeout: 50, fetch: handler(port) });
+      return Bun.serve({ hostname: '127.0.0.1', port, idleTimeout: 50, fetch: handler(port, key) });
     } catch (error) {
       // A replaced Magpie plugin host can still be draining on the old port.
       if (error.code !== 'EADDRINUSE' || performance.now() >= deadline) throw error;
@@ -165,7 +164,7 @@ let server;
 export default async function RoutingMap(input, options) {
   const port = Number(options?.[service.option] ?? input?.magpie?.options?.[service.option] ?? service.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid Routing Map service port');
-  server ??= start(port).catch(error => {
+  server ??= start(port, options?.routingMapSecret).catch(error => {
     server = undefined;
     throw error;
   });

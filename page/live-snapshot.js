@@ -1,105 +1,156 @@
 (() => {
   const here = new URL(location.href);
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(here.hostname);
-
-  if (!document.body.hasAttribute('data-routing-map-service')) {
-    window.magpie?.ready.then(() => {
-      const service = window.magpie.service;
-      if (!service || service !== new URL('_magpie/service/', here).href) return;
-      if (here.protocol === 'https:' || (here.protocol === 'http:' && loopback)) {
-        location.replace(service);
-      }
-    }).catch(() => {});
-    return;
-  }
-
-  if (here.protocol !== 'https:' && !(here.protocol === 'http:' && loopback)) return;
-
-  const unlockPanel = byId('snapshot-unlock');
-  const unlock = byId('unlock-snapshot');
-  const input = byId('snapshot-access-key');
-  const actions = byId('live-snapshot-actions');
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(here.hostname);
+  const host = window.magpie;
+  const servicePage = document.body.hasAttribute('data-routing-map-service');
   const update = byId('refresh-live-snapshot');
-  const clear = byId('clear-live-snapshot');
+  const restore = byId('restore-live-snapshot');
+  const remove = byId('clear-live-snapshot');
   const confirm = byId('confirm-live-clear');
-  const cancel = byId('cancel-live-clear');
-  const remove = byId('confirm-clear-snapshot');
   const status = byId('live-snapshot-status');
-  let accessKey = null;
+  const format = /^[0-9a-f]{64}$/;
+  const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+  const known = new Set(['accessDenied', 'accessUnconfigured', 'collectorUnconfigured',
+    'snapshotBusy', 'unauthorized', 'noHost']);
   let busy = false;
+  let checking = false;
 
-  function updateControls(message = '') {
-    unlockPanel.hidden = Boolean(accessKey);
-    actions.hidden = !accessKey;
-    for (const control of [input, unlock, update, clear]) control.disabled = busy;
+  function display(message, failed = false) {
     if (message) status.dataset.text = message;
     else delete status.dataset.text;
+    status.toggleAttribute('data-error', failed);
     status.textContent = message ? routingTranslator(view.locale)(message) : '';
+    renderSnapshotStatus();
   }
 
-  async function call(route, method, key) {
-    const response = await fetch(new URL(`api/${route}`, here), {
-      method, headers: { 'X-Routing-Map-Key': key },
-      credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+  function fail(error) {
+    const message = known.has(error?.message) ? error.message : 'serviceUnavailable';
+    if (message === 'accessDenied' || message === 'accessUnconfigured') {
+      view.saved = false;
+      confirm.close();
+      if (view.source?.saved) useSource(null);
+    }
+    display(message, true);
+  }
+
+  async function options() {
+    try {
+      const value = await host.options.get();
+      if (!isRecord(value)) throw new Error();
+      return value;
+    } catch {
+      throw new Error('accessDenied');
+    }
+  }
+
+  async function credential() {
+    const key = (await options()).routingMapSecret;
+    if (typeof key !== 'string' || !format.test(key)) throw new Error('accessDenied');
+    return key;
+  }
+
+  async function request(path, method = 'GET', headers = {}) {
+    const response = await fetch(new URL('api/' + path, here), {
+      method, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     });
     if (response.status === 204) return null;
-    const result = await response.json();
-    if (response.ok) return readSnapshotEnvelope(result);
-    if (response.status === 404 && result.error === 'snapshotMissing') return null;
-    throw new Error(result.error);
+    const body = await response.json();
+    if (response.status === 404 && body.error === 'snapshotMissing') return null;
+    if (!response.ok) throw new Error(body.error);
+    return body;
   }
 
-  const knownErrors = new Set([
-    'accessDenied', 'accessUnconfigured', 'collectorUnconfigured', 'snapshotBusy', 'unauthorized',
-  ]);
-  async function perform(route, method, key, pending, success) {
-    if (busy) return;
+  async function call(path) {
+    const method = path === 'snapshot' ? 'GET' : 'POST';
+    const { nonce } = await request('challenge');
+    if (!format.test(nonce)) throw new Error();
+    const encode = text => new TextEncoder().encode(text);
+    const key = await crypto.subtle.importKey('raw', encode(await credential()),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const bytes = await crypto.subtle.sign('HMAC', key, encode([method, '/api/' + path, nonce].join('\n')));
+    return request(path, method, { 'X-Routing-Map-Proof': nonce + '.' + hex(new Uint8Array(bytes)) });
+  }
+
+  async function perform(action) {
+    if (busy || view.reading) return;
     busy = true;
-    updateControls(pending);
-    let message = success;
+    const controls = [update, restore, remove, byId('show-demo'), byId('open-snapshot'), byId('clear-snapshot')];
+    for (const button of controls) button.disabled = true;
     try {
-      const source = await call(route, method, key);
-      accessKey = key;
-      useSource(source);
-    } catch (error) {
-      message = knownErrors.has(error.message) ? error.message : 'serviceUnavailable';
-      if (message === 'accessDenied' || message === 'accessUnconfigured') {
-        accessKey = null;
-        if (view.source?.kind === 'magpie') useSource(null);
+      const initial = action === 'open';
+      let path = initial ? 'snapshot' : action;
+      display({ snapshot: 'readingFile', refresh: 'refreshingSnapshot', clear: 'clearingSnapshot' }[path]);
+      let response = await call(path);
+      if (initial && !response) {
+        display('refreshingSnapshot');
+        path = 'refresh';
+        response = await call(path);
       }
+      const source = response && readSnapshotEnvelope(response);
+      if (path === 'refresh' && !source) throw new Error();
+      if (source) await credential();
+      view.saved = Boolean(source);
+      useSource(source ? { ...source, saved: true } : null);
+      display(path === 'clear' ? 'snapshotCleared' : path === 'refresh' ? 'snapshotRefreshed' : '');
+    } catch (error) {
+      fail(error);
     } finally {
       busy = false;
-      updateControls(message);
+      for (const button of controls) button.disabled = false;
     }
   }
 
-  unlock.addEventListener('click', async () => {
-    const key = input.value.trim();
-    input.value = '';
-    if (!/^[a-f0-9]{64}$/.test(key)) {
-      updateControls('accessDenied');
-      input.focus();
+  async function checkLogin() {
+    if (busy || checking || !view.saved) return;
+    checking = true;
+    try {
+      await credential();
+    } catch (error) {
+      fail(error);
+    } finally {
+      checking = false;
+    }
+  }
+
+  async function start() {
+    for (const id of ['show-demo', 'clear-snapshot', 'snapshot-file']) {
+      byId(id).addEventListener(id === 'snapshot-file' ? 'change' : 'click', () => display(''));
+    }
+    if (!host?.ready || !host.options?.get || !crypto.subtle ||
+        !(here.protocol === 'https:' || (here.protocol === 'http:' && local))) throw new Error('noHost');
+    display('signingIn');
+    await host.ready;
+    if (!servicePage) {
+      if (host.service !== new URL('_magpie/service/', here).href) throw new Error('noHost');
+      const current = await options();
+      if (!Object.hasOwn(current, 'routingMapSecret')) {
+        display('setupAccess');
+        try {
+          await host.options.set({ ...current, routingMapSecret: hex(crypto.getRandomValues(new Uint8Array(32))) });
+        } catch {
+          // Another tab may have initialized the same plugin concurrently.
+          await credential();
+        }
+      }
+      await credential();
+      location.replace(host.service);
       return;
     }
-    await perform('snapshot', 'GET', key, 'readingFile', '');
-    (accessKey ? update : input).focus();
-  });
-  input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing) unlock.click();
-  });
-  update.addEventListener('click', () =>
-    perform('refresh', 'POST', accessKey, 'refreshingSnapshot', 'snapshotRefreshed'));
-  clear.addEventListener('click', () => {
-    confirm.showModal();
-    cancel.focus();
-  });
-  cancel.addEventListener('click', () => confirm.close());
-  remove.addEventListener('click', async () => {
-    confirm.close();
-    await perform('clear', 'POST', accessKey, 'clearingSnapshot', 'snapshotCleared');
-    (accessKey ? update : input).focus();
-  });
-  document.addEventListener('DOMContentLoaded', () => {
-    window.magpie?.ready.then(() => requestAnimationFrame(() => updateControls())).catch(() => {});
-  }, { once: true });
+    update.hidden = false;
+    update.addEventListener('click', () => perform('refresh'));
+    restore.addEventListener('click', () => perform('snapshot'));
+    remove.addEventListener('click', () => confirm.showModal());
+    byId('cancel-live-clear').addEventListener('click', () => confirm.close());
+    byId('confirm-clear-snapshot').addEventListener('click', () => {
+      confirm.close();
+      perform('clear');
+    });
+    host.onVisibility?.(visible => { if (visible) checkLogin(); });
+    window.addEventListener('focus', checkLogin);
+    document.addEventListener('visibilitychange', checkLogin);
+    setInterval(checkLogin, 15000);
+    await perform('open');
+  }
+
+  document.addEventListener('DOMContentLoaded', () => start().catch(fail), { once: true });
 })();

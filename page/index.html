@@ -27,6 +27,8 @@
       <p class="muted" data-text="purpose">Configured relationships and historical usage. The lines show possible routes.</p>
     </div>
     <div class="snapshot-actions">
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="refresh-live-snapshot" data-text="refreshSnapshot" hidden>Refresh</button>
+      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="restore-live-snapshot" data-text="restoreSnapshot" hidden>Saved snapshot</button>
       <input type="file" id="snapshot-file" accept=".json,application/json" hidden>
       <button type="button" class="mp-button mp-button--outline mp-button--sm" id="open-snapshot" data-text="openSnapshot">Open snapshot</button>
       <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="show-demo" data-text="showDemo">Show demo</button>
@@ -34,15 +36,7 @@
     </div>
   </header>
   <section class="snapshot-summary" data-aria="snapshotInfo" aria-label="Snapshot">
-    <div id="snapshot-unlock" class="snapshot-actions" hidden>
-      <label for="snapshot-access-key" data-text="accessKey">Routing Map access key</label>
-      <input type="password" class="mp-input" id="snapshot-access-key" spellcheck="false" autocomplete="off" maxlength="64">
-      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="unlock-snapshot" data-text="unlockSnapshot">Unlock saved snapshot</button>
-    </div>
-    <div id="live-snapshot-actions" class="snapshot-actions" hidden>
-      <button type="button" class="mp-button mp-button--outline mp-button--sm" id="refresh-live-snapshot" data-text="refreshSnapshot">Refresh from Magpie</button>
-      <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="clear-live-snapshot" data-text="removeSavedSnapshot">Delete saved snapshot</button>
-    </div>
+    <button type="button" class="mp-button mp-button--ghost mp-button--sm" id="clear-live-snapshot" data-text="removeSavedSnapshot" hidden>Delete saved snapshot</button>
     <p id="live-snapshot-status" role="status"></p>
     <dialog id="confirm-live-clear" aria-labelledby="clear-snapshot-question">
       <p id="clear-snapshot-question" data-text="confirmRemoveSnapshot">Delete the snapshot saved on the Magpie server?</p>

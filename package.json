@@ -1,6 +1,6 @@
 {
   "name": "magpie-routing-map",
-  "version": "0.2.0-preview.4",
+  "version": "0.2.0",
   "description": "A read-only routing map for Magpie Web with page-plugin support. Tested on Magpie Web v0.1.6199.",
   "license": "MIT",
   "repository": {
@@ -25,6 +25,7 @@
     "generator/routing_provider_status.py",
     "generator/store_routing_snapshot.py",
     "service/index.mjs",
+    "service/authorization.mjs",
     "service/validate-snapshot.cjs",
     "page/index.html",
     "page/demo-data.js",
@@ -40,7 +41,7 @@
   ],
   "scripts": {
     "build": "python3 -B generator/build_demo.py",
-    "test": "PYTHONPATH=generator python3 -B -m unittest discover -s tests",
+    "test": "PYTHONPATH=generator python3 -B -m unittest discover -s tests && node --test tests/authorization.test.mjs",
     "prepack": "python3 -B generator/build_demo.py --check"
   },
   "magpie": {

@@ -18,7 +18,7 @@ https://github.com/ren2019/magpie-routing-map/blob/main/INSTALL.md
 停服或新增权限前先问我。完成后刷新并重开，核对采集时间和我熟悉的一把 Key。
 ```
 
-装好后，从 Magpie Web 侧栏打开 **路由连线图**。如需指定实例，只提供去掉登录参数的 Web 地址。密钥留在本机。
+管理员在服务端配置好网关地址和专用管理 Key 后，登录 Magpie Web 管理后台，从侧栏打开 **路由连线图** 即可看图。首次打开会自动初始化，可能短暂重载其他插件。如需指定实例，只提供去掉登录参数的 Web 地址。密钥留在本机。
 
 自己安装请看[首次安装、升级和故障恢复](INSTALL.md#安装插件)。已在目标环境确认没有旧版时，可运行 `magpie plugin add magpie-routing-map`。
 
@@ -34,13 +34,13 @@ tar -xzf magpie-routing-map-*.tgz
 magpie plugin add "$PWD/package"
 ```
 
-打开 Magpie Web 侧栏的 **路由连线图**，点选 `coding`，应高亮四把 Key 和三个候选模型。要查看自己的配置，请按[快照配置说明](INSTALL.md#让用户看到自己的配置)操作。
+打开 Magpie Web 侧栏的 **路由连线图**，选择 **查看示例**，点选 `coding`，应高亮四把 Key 和三个候选模型。要查看自己的配置，请按[快照配置说明](INSTALL.md#让用户看到自己的配置)操作。
 
 卸载时，回到解压时的工作目录。用安装时的路径移除插件，再确认列表中已没有该路径。
 
 ```sh
 magpie plugin rm "$PWD/package"
-magpie plugin list --json
+magpie plugin list --json | jq 'if type == "array" then map(.spec) else {plugins:[.plugins[]?.spec],loaded:[.loaded[]?.spec]} end'
 ```
 
 </details>
@@ -59,9 +59,9 @@ magpie plugin list --json
 
 ## 以后改了配置，怎么看最新结果？
 
-选择 **解锁本机快照**，再点 **从 Magpie 刷新**，核对采集时间。如果使用快照文件，重新采集后选择 **打开快照**。快照超过 24 小时会提示过期。
+打开时会显示上次保存的快照。没有快照时会自动采集一次。改过配置后，点 **刷新** 并核对采集时间。如果使用快照文件，重新采集后选择 **打开快照**。快照超过 24 小时会提示过期。
 
-- **提示核对路由图访问密钥**时，输入路由图专用的访问密钥。网关管理 Key 留在服务端。
+- **提示重新登录**时，重新登录 Magpie Web 管理后台并打开插件。个人页和普通网关 Key 不能查看完整路由图。
 - **Magpie 拒绝了采集器使用的凭据**时，请检查专用网关 Key 的本机管理权限。
 - **尚未载入快照**时，先刷新或打开文件。如果提示没有配置任何节点，确认采集的是你正在使用的 Magpie 实例。
 

@@ -308,3 +308,6 @@ code, .details code { color: var(--muted-foreground); font-family: var(--font-mo
   border-radius: 8px;
   padding: 1rem;
 }
+
+#clear-live-snapshot { float: right; }
+#live-snapshot-status[data-error] { color: var(--destructive); }

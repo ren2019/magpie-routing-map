@@ -16,7 +16,8 @@ const demoGroups = new Map([
 ]);
 const view = {
   locale: supportedLocale(navigator.language),
-  source: defaultSource,
+  source: null,
+  saved: false,
   error: null,
   reading: false,
   zoneOverride: null,
@@ -641,6 +642,9 @@ function renderSnapshotStatus() {
   if (status.textContent !== message) status.textContent = message;
   const collected = byId('snapshot-collected');
   byId('snapshot-time').hidden = !source;
+  byId('restore-live-snapshot').hidden = !view.saved || Boolean(source?.saved);
+  byId('clear-live-snapshot').hidden = !source?.saved;
+  status.hidden = !source && !error && !reading && !!byId('live-snapshot-status').textContent;
   collected.dateTime = source?.captured || '';
   collected.textContent = dateText(source?.captured);
   const datedOutcome = snapshotOutcome(source, now, null);

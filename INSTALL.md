@@ -8,20 +8,20 @@
 
 先将用户常用的 Web 地址与进程、端口和配置目录对上。地址只需协议、主机、端口和必要的路径。反向代理后有多个实例时，核对转发目标。无法唯一确定时，先请用户指明实例。
 
-主机上找不到 `magpie` 时，先查 Docker。以下命令不打印容器的环境变量。检查插件时，Magpie 可能会下载运行插件所需的 Bun。
+主机上找不到 `magpie` 时，先查 Docker。插件列表原始 JSON 可能含凭据。以下命令用主机上的 `jq` 只显示来源，请勿分享原始输出。检查插件时，Magpie 可能会下载运行插件所需的 Bun。
 
 ```sh
 docker ps --format '{{.Names}}  {{.Image}}  {{.Ports}}'
 container='替换为目标容器名'
 docker inspect --format '{{range .Mounts}}{{println .Destination .Type}}{{end}}' "$container"
 docker exec "$container" magpie version
-docker exec "$container" magpie plugin list --json
+docker exec "$container" magpie plugin list --json | jq 'if type == "array" then map(.spec) else {plugins:[.plugins[]?.spec],loaded:[.loaded[]?.spec]} end'
 ```
 
 后文的 `magpie` 命令都在运行 Web 的账户、配置目录和环境中执行。
 
 - Docker 部署用 `docker exec "$container" magpie …`，也可以在终端用 `docker exec -it "$container" sh` 进入容器。官方镜像 v0.1.6199 默认把配置和数据放在 `/config` 下。重建前确认挂载的是原来的卷，自定义目录和本地插件路径也要持久化。
-- 原生部署直接执行 `magpie version` 和 `magpie plugin list --json`。
+- 原生部署省去前面的 `docker exec "$container"`，保留过滤管道。
 
 ### 判断是否需要安装
 
@@ -40,7 +40,7 @@ docker exec "$container" magpie plugin list --json
 
 ```sh
 magpie plugin add magpie-routing-map
-magpie plugin list --json
+magpie plugin list --json | jq 'if type == "array" then map(.spec) else {plugins:[.plugins[]?.spec],loaded:[.loaded[]?.spec]} end'
 ```
 
 若选择 GitHub 来源，可改用 `magpie plugin add github:ren2019/magpie-routing-map`。两种方式选一种。
@@ -52,25 +52,25 @@ magpie plugin list --json
 1. 记下旧 `spec`、实际版本和来源。确定目标版本，保留用户指定的版本约束。在有 npm 的机器上可用 `npm view magpie-routing-map@latest version dist.integrity` 查询默认版本及校验值。
 2. 核实实际内容。官方镜像中 npm 或 GitHub 安装可查看 `/config/magpie/plugins/bun.lock` 的对应条目和 `/config/magpie/plugins/node_modules/magpie-routing-map/package.json`。GitHub 核对解析到的提交，npm 核对锁定版本和完整性值。遇到同版本不同构建或来源不明，将目标包单独解压，逐文件比较清单、页面、服务和采集器。发现本地改动先确认是否保留。
 3. 替换前保留可恢复的旧包或固定提交、插件登记与选项，以及[快照目录](#读取的数据和保存位置)。按部署方式备份。共享实例如需停服冷备或重建，先说明影响范围、预计中断时间和回退办法，取得授权再动手。持久配置应写入部署使用的卷或配置文件。
-4. 只替换确认过的那条登记。v0.1.6199 的 `magpie plugin update` 会更新所有插件。下面以从 GitHub 首发标签切到同版本 npm 包为例，其他来源请替换为列表中的完整旧 `spec` 和选定的目标版本。
+4. 只替换确认过的那条登记。v0.1.6199 的 `magpie plugin update` 会更新所有插件。下面以从 GitHub 预览版升级到 npm 正式版为例，其他来源请替换为列表中的完整旧 `spec` 和选定的目标版本。
 
    ```sh
    magpie plugin rm 'github:ren2019/magpie-routing-map#v0.2.0-preview.4'
-   magpie plugin list --json
+   magpie plugin list --json | jq 'if type == "array" then map(.spec) else {plugins:[.plugins[]?.spec],loaded:[.loaded[]?.spec]} end'
    ```
 
    确认旧登记已消失，再添加目标版本。
 
    ```sh
-   magpie plugin add magpie-routing-map@0.2.0-preview.4
-   magpie plugin list --json
+   magpie plugin add magpie-routing-map@0.2.0
+   magpie plugin list --json | jq 'if type == "array" then map(.spec) else {plugins:[.plugins[]?.spec],loaded:[.loaded[]?.spec]} end'
    ```
 
-5. 核对插件选项和服务状态，先解锁核对旧快照，再刷新。若替换失败，先检查登记状态，按需移除本次新增的条目，恢复原来源、选项和服务状态。仅在快照损坏或丢失时恢复私有备份。不要清空整个插件目录。
+5. 核对插件选项和服务状态，打开页面核对旧快照与采集时间，再刷新。若替换失败，先检查登记状态，按需移除本次新增的条目，恢复原来源、选项和服务状态。仅在快照损坏或丢失时恢复私有备份。不要清空整个插件目录。
 
 ### 安装报错后怎样重试
 
-无论 `add` 的退出码如何，都再看一次 `magpie plugin list --json`。若列表读取失败，先恢复读取能力。看到 `Bun runtime not ready` 时，检查运行环境到 Bun 下载地址的网络、存储空间和写权限。正在下载就等它完成，恢复后在原环境重新检查。
+无论 `add` 的退出码如何，都按上面的过滤方式复查插件列表。若列表读取失败，先恢复读取能力。看到 `Bun runtime not ready` 时，检查运行环境到 Bun 下载地址的网络、存储空间和写权限。正在下载就等它完成，恢复后在原环境重新检查。
 
 - 已登记且已加载，直接检查页面和快照。
 - 已登记但没加载，确认是否已停用、目录是否可读。排除故障后优先复查正在运行的 Web。确需重试时只用原来的完整 `spec`，再核对登记和加载数。不要改用另一种来源叠加安装。
@@ -90,7 +90,7 @@ magpie plugin list --json
 
 要定期查看配置，可启用本机快照。只需查看一次，也可生成 JSON 后在页面打开。
 
-**验收时，先确认侧栏只有一个路由连线图入口。** 解锁后选择 **从 Magpie 刷新**，确认提示保存成功、采集时间对应本次操作，并核对一把用户熟悉的 Key 的显示名。关闭页面再打开，重新解锁，核对刚才的时间和名称。手动导入时重新打开同一份新采集的文件。空实例应提示没有已配置的节点。示例图或刷新失败后保留的旧图都不能证明已读到最新配置。
+**验收时，先确认侧栏只有一个路由连线图入口。** 在已登录的管理后台打开插件。没有本机快照时会自动采集一次。选择 **刷新**，确认提示保存成功、采集时间对应本次操作，并核对一把用户熟悉的 Key 的显示名。关闭页面再打开，无需输入密钥，核对刚才的时间和名称。手动导入时重新打开同一份新采集的文件。空实例应提示没有已配置的节点。示例图或刷新失败后保留的旧图都不能证明已读到最新配置。
 
 告诉用户以后从哪里打开和刷新。如果无法操作浏览器，给出侧栏入口和上述核对步骤，说明页面尚未验证。
 
@@ -100,15 +100,20 @@ magpie plugin list --json
 
 1. 如需新建 Key，取得授权后在 Magpie 的 **网关** 页面创建专用网关 Key。在高级选项中允许它从网关本机管理 Magpie，或运行 `magpie gateway-key admin <id> local`。
 2. 在启动 Magpie Web 的环境中设置下表变量。使用 Docker 时，在容器环境中设置变量。要跨容器重建保留快照，将数据目录挂载到持久卷。
-3. 通过本机回环地址或 HTTPS 打开 Magpie Web。进入 **路由连线图**，输入独立访问密钥，选择 **解锁本机快照**。首次解锁时如果尚无快照，选择 **从 Magpie 刷新**。以后可用同一按钮重新采集。
+3. 通过本机回环地址或 HTTPS 打开 Magpie Web。登录管理后台，从侧栏打开 **路由连线图**。首次初始化会写入插件选项，可能短暂重载同一宿主的其他插件。共享实例请提前安排好时机。
 
 | 环境变量 | 值 |
 | --- | --- |
 | `MAGPIE_ROUTING_MAP_GATEWAY_URL` | 网关地址，例如 `http://127.0.0.1:3425`。HTTP 仅用于回环地址，其他地址使用可信证书的 HTTPS。 |
 | `MAGPIE_ROUTING_MAP_ADMIN_KEY` | 上一步创建的专用网关管理 Key，仅供采集器使用。 |
-| `MAGPIE_ROUTING_MAP_ACCESS_KEY` | 用 `openssl rand -hex 32` 生成独立密钥。不可复用管理 Key 或 Magpie Web 登录密钥。 |
 
-Magpie Web 代理插件页面服务。服务默认监听服务端的 `127.0.0.1:18765`。读取、刷新和删除同一份快照都需要路由图访问密钥。页面仅在内存中保留该密钥，重新打开时需重新输入。网关管理 Key 留在服务端。要删除服务端保存的快照，选择 **删除本机快照** 并确认。页面顶部的 **清除快照** 只清除当前图。
+**权限范围。** 完整图供该实例的管理后台使用。只持有普通或只读网关 Key、登录个人页均不能打开完整图。每个实例使用各自的插件配置和数据目录，网关地址与专用管理 Key 必须指向该实例。不要跨实例复制选项或共享快照卷。若改接另一网关，先隔离原有快照。网关管理 Key 始终留在服务端。
+
+0.2.0 首次打开时自动生成随机凭据，保存在 Magpie 的插件选项 `routingMapSecret` 中。升级无需删除旧快照或旧环境变量，插件已停用 `MAGPIE_ROUTING_MAP_ACCESS_KEY`。Magpie Web 代理本机页面服务，默认监听 `127.0.0.1:18765`。读取、刷新和删除时，页面通过已登录的管理后台取用插件凭据，每次只提交一次性签名。旧链接和已使用的签名都不能单独打开快照。
+
+**凭据保护。** 退出后台后，页面无法再次取用凭据，下一次检查登录状态时会隐藏本机图。之前有意复制的完整插件凭据仍能生成新签名，直到更换。保护插件配置、原始列表和备份。如果泄露，请在获准的维护窗口备份配置、停止宿主，仅移除该插件的 `routingMapSecret` 选项，保留其他设置。重启后从管理后台重新打开以生成新凭据，核对读取与刷新。
+
+要删除服务端保存的快照，选择 **删除本机快照** 并确认。页面顶部的 **清除快照** 只清除当前图。
 
 ### 手动导入快照
 
@@ -138,9 +143,10 @@ python3 generator/collect_routing_map.py --gateway-url http://127.0.0.1:3425 > "
 
 | 页面提示 | 下一步 |
 | --- | --- |
-| 请核对路由图访问密钥后重试。 | 输入服务端配置的 `MAGPIE_ROUTING_MAP_ACCESS_KEY`。 |
+| 请重新登录 Magpie Web 并打开路由连线图。 | 使用管理后台会话重新打开。仍失败时检查插件选项是否可读写、凭据是否损坏。 |
+| 请联系管理员在服务端配置网关地址和专用管理 Key。 | 检查上表两项是否传给正在运行的 Web 服务，配置后点 **刷新**。 |
 | Magpie 拒绝了采集器使用的凭据。 | 核对网关地址、`MAGPIE_ROUTING_MAP_ADMIN_KEY` 和本机管理权限。 |
-| 尚未载入快照。 | 首次解锁后选择 **从 Magpie 刷新**，也可选择 **打开快照** 或 **查看示例**。 |
+| 尚未载入快照。 | 首次在已登录的管理后台打开插件。没有本机快照时会自动采集一次。选择 **刷新**，也可选择 **打开快照** 或 **查看示例**。 |
 | 快照中没有已配置的 Key、路由组、模型或供应商。 | 网关已连接。检查目标实例的路由配置。 |
 | 快照已超过 24 小时。 | 重新采集或打开较新的文件。 |
 | 无法将此文件作为路由连线图快照打开。 | 选择采集器输出的 JSON 文件。原始示例 `examples/demo.json` 仅用于生成演示数据。 |
